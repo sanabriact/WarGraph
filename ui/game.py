@@ -1,27 +1,20 @@
-"""Pygame side of the application: opens the window, runs the main loop
-and reads user input. Simulation logic is delegated to the EventManager."""
-
 import pygame
-
 from ui.render.Button import Button
 
-
+# Class that generates all visual elements. All of Pygame lives here.
 class Game:
-    def __init__(self, dimensions, fps, clock, eventManager):
+    def __init__(self, dimensions, fps, orchestrator):
         pygame.init()
         self._dimensions = dimensions        # [width, height] of the window
-        self._fps = fps                      # max frames per second
-        # logical simulation clock (logic.clock.Clock)
-        self._clock = clock
-        # simulation events (logic.event_manager.EventManager)
-        self._eventManager = eventManager
+        self._fps = fps                      # max frames per second                 
         self._screen = pygame.display.set_mode(dimensions)
         self._frameClock = pygame.time.Clock()   # real-time clock, limits the FPS
         self._running = False
-        self._currentScreen = "start"        # "start" or "newGame"
+        self._currentScreen = "start"        # First window
+        self._orchestrator = orchestrator
         self._font = pygame.font.SysFont(None, 36)
         self._titleFont = pygame.font.SysFont(None, 72)
-        self._buttons = self._createButtons()    # screen name -> list of Button
+        self._buttons = self._createButtons()    # List of buttons depending of the screen
         pygame.display.set_caption("WarGraph")
 
     def getDimensions(self):
@@ -91,7 +84,7 @@ class Game:
         self._buttons = buttons
 
     def _createButtons(self):
-        """Build the buttons of every screen, centered horizontally."""
+        # Build the buttons of every screen, centered horizontally
         width, height = 320, 60
         x = (self._dimensions[0] - width) // 2
         return {
@@ -106,30 +99,30 @@ class Game:
         }
 
     def run(self):
-        """Main loop: runs until the user closes the window."""
+        # Main loop: runs until the user closes the window.
         self._running = True
         while self._running:
             realDelta = self._frameClock.tick(
-                self._fps) / 1000.0   # seconds since last frame
+                self._fps) / 1000.0   # Seconds since last frame
             self._handleInput()
-            self._update(realDelta)
+            self._orchestrator._update(realDelta)
             self._draw()
         pygame.quit()
 
     def _handleInput(self):
-        """Read pygame (user) events. These are not simulation events."""
+        # Read pygame user events. 
         for inputEvent in pygame.event.get():
             if inputEvent.type == pygame.QUIT:
                 self._running = False
-                return
-            # only the buttons of the current screen can be clicked
+                break
+            # Only the buttons of the current screen can be clicked
             for button in self._buttons[self._currentScreen]:
                 if button.wasClicked(inputEvent):
                     self._onButtonClicked(button.id)
                     break
 
     def _onButtonClicked(self, buttonId):
-        """Decide what to do with a click depending on the current screen."""
+        # Decide what to do with a click depending on the current screen.
         if self._currentScreen == "start":
             if buttonId == "newGame":
                 self._currentScreen = "newGame"
@@ -141,22 +134,9 @@ class Game:
             elif buttonId == "createManually":
                 pass   # pending: self._openCreateManuallyScreen() (does not exist yet)
 
-    def _update(self, realDelta):
-        """Turn real time into fixed logical ticks and process the due simulation events."""
-        if self._clock.getStopped():
-            return
-        accumulator = self._clock.getAccumulator() + realDelta * self._clock.getScale()
-        fixedStep = self._clock.getFixedStep()
-        while accumulator >= fixedStep:
-            accumulator -= fixedStep
-            self._clock.setCurrentTime(
-                self._clock.getCurrentTime() + fixedStep)
-            for event in self._eventManager.popDueEvents(self._clock.getCurrentTime()):
-                pass   # pending: dispatch each event type to its handler
-        self._clock.setAccumulator(accumulator)
-
     def _draw(self):
         self._screen.fill((30, 30, 30))
+        
         if self._currentScreen == "start":
             self._drawTitle("WarGraph")
         elif self._currentScreen == "newGame":
@@ -173,8 +153,14 @@ class Game:
     def _drawButton(self, button):
         """Draw a button, lighter while the mouse is over it."""
         hovered = button.rect.collidepoint(pygame.mouse.get_pos())
-        color = (90, 110, 90) if hovered else (60, 80, 60)
+        
+        if hovered:
+            color = (90, 110, 90)
+        else:
+            color = (60, 80, 60)
+            
         pygame.draw.rect(self._screen, color, button.rect, border_radius=8)
         pygame.draw.rect(self._screen, (200, 200, 200), button.rect, width=2, border_radius=8)
+        
         label = self._font.render(button.name, True, (240, 240, 240))
         self._screen.blit(label, label.get_rect(center=button.rect.center))

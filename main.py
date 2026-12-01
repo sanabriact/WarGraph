@@ -1,18 +1,27 @@
-"""Entry point: builds the objects and starts the game."""
-
 from logic.clock import Clock
 from logic.event_manager import EventManager
+from logic.game_controller import GameController
 from ui.game import Game
 
+# One simulation tick with 0.1 logical seconds
+clock = Clock(fixedStep=0.1)
+# Manager for events
+eventManager = EventManager()
+# Initialize dimensions of Pygame
+width = 1280
+height = 720
+dimensions = [width, height]
+fps = 60
 
-def main():
-    # one simulation tick = 0.1 logical seconds
-    clock = Clock(fixedStep=0.1)
-    eventManager = EventManager()
-    game = Game(dimensions=[1280, 720], fps=60,
-                clock=clock, eventManager=eventManager)
-    game.run()
+# Initialize orchestrator
+clock = Clock(0.1)
+eventManager = EventManager()
+resourceManager = None
+graph = None
+towers = []
+convoy = None
+orchestrator = GameController(clock, eventManager, resourceManager, graph, towers, convoy)
 
-
-if __name__ == "__main__":
-    main()
+# Initialize game
+game = Game(dimensions, fps, orchestrator)
+game.run()
