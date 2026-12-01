@@ -1,7 +1,6 @@
 from logic.persistence import Persistence
 
 # Class that manages the game logic (Orquestator)
-
 class GameController:
     def __init__(self, clock, eventManager, resourceManager, graph, towers, convoy, aiOrchestrator):
         self._clock = clock                      # logical simulation clock (logic.clock.Clock)
@@ -83,8 +82,8 @@ class GameController:
                 pass   # pending: dispatch each event type to its handler
         self._clock.setAccumulator(accumulator)
 
-    # Commands called by the UI from the "newGame" screen
-
+    
+    # --------- Commands called by the UI from the "newGame" screen ----------
     # Build a new game whose map is generated with AI.
     # Return True if the scenario is valid (kept in scenario); otherwise False with errorMessage.
     def createWithAI(self):

@@ -7,8 +7,8 @@ class Game:
     def __init__(self, dimensions, fps, orchestrator):
         pygame.init()
         self._dimensions = dimensions        # [width, height] of the window
-        self._fps = fps                      # max frames per second                 
-        self._screen = pygame.display.set_mode(dimensions)
+        self._fps = fps                                      
+        self._screen = pygame.display.set_mode(dimensions, pygame.RESIZABLE | pygame.SCALED)
         self._frameClock = pygame.time.Clock()   # real-time clock, limits the FPS
         self._running = False
         self._currentScreen = "start"        # First window
@@ -17,8 +17,7 @@ class Game:
         self._titleFont = pygame.font.SysFont(None, 72)
         self._messageFont = pygame.font.SysFont(None, 28)   # error messages under the buttons
         self._buttons = self._createButtons()    # List of buttons depending of the screen
-        # file explorer for the "Cargar desde JSON" button
-        self._fileSelector = FileSelector("Seleccionar escenario JSON", [("JSON", "*.json")])
+        self._fileSelector = FileSelector("Seleccionar escenario JSON", [("JSON", "*.json")]) # File explorer for the "Cargar desde JSON" button
         pygame.display.set_caption("WarGraph")
 
     def getDimensions(self):
@@ -143,6 +142,7 @@ class Game:
         if self._currentScreen == "start":
             if buttonId == "newGame":
                 self._currentScreen = "newGame"
+                
         elif self._currentScreen == "newGame":
             if buttonId == "generateWithAI":
                 self._showScenarioResult(self._orchestrator.createWithAI())
@@ -170,8 +170,10 @@ class Game:
             errorMessage = self._orchestrator.getErrorMessage()
             if errorMessage:
                 self._drawErrorMessage(errorMessage)
+                
         for button in self._buttons[self._currentScreen]:
             self._drawButton(button)
+        
         # pending: MapRenderer draws the map, graph and units on the game screen
         pygame.display.flip()
 
