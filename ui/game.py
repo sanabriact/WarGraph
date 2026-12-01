@@ -128,11 +128,11 @@ class Game:
                 self._currentScreen = "newGame"
         elif self._currentScreen == "newGame":
             if buttonId == "generateWithAI":
-                pass   # pending: self._openGenerateWithAIScreen() (does not exist yet)
+                self._orchestrator.createWithAI()
             elif buttonId == "loadFromJson":
-                pass   # pending: self._openLoadFromJsonScreen() (does not exist yet)
+                self._orchestrator.loadFromJSON()
             elif buttonId == "createManually":
-                pass   # pending: self._openCreateManuallyScreen() (does not exist yet)
+                self._orchestrator.createManually()
 
     def _draw(self):
         self._screen.fill((30, 30, 30))

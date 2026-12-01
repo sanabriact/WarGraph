@@ -1,0 +1,79 @@
+{
+    "params": [
+        { "config_towers": number > 1 },
+        { "config_score_time": number > 0 },
+        { "config_angle": 0 <= number <= 360 },
+        { "config_helicopter_uses": number >= 0 },
+        { "config_evading_damage_time": number >= 0 },
+        { "config_bridges_reconstruction_time": number > 0 }
+    ],
+    "graphs": [
+        {
+            "type": "MAZE",
+            "vertexes": [
+                {
+                    "id": number >= 0,
+                    "label": string,
+                    "coordinates": [number > 0, number > 0],
+                    "type": "IN" or "OUT" or "NORMAL"
+                },
+                ...
+            ]
+        },
+        {
+            "type": "ELEVATED",
+            "vertexes": [
+                {
+                    "id": number >= 0,
+                    "label": string,
+                    "coordinates": [number > 0, number > 0],
+                    "type": "BASE" or "TOWER" or "CANDIDATE" or "NORMAL"
+                },
+                ...
+            ]
+        }
+    ],
+    "edges": [
+        {
+            "graph_type": "MAZE",
+            "edges_list": [
+                {
+                    "node1": string,
+                    "node2": string,
+                    "times": [
+                        { "feet": number },
+                        { "motorcycle": number }
+                    ],
+                    "resistance": number > 0,
+                    "length": number > 0
+                },
+                ...
+            ]
+        },
+        {
+            "graph_type": "ELEVATED",
+            "edges_list": [
+                {
+                    "node1": string,
+                    "node2": string,
+                    "times": [
+                        { "feet": number },
+                        { "motorcycle": number }
+                    ],
+                    "resistance": number > 0,
+                    "length": number > 0
+                },
+                ...
+            ]
+        }
+    ]
+}
+
+Rules:
+- "type" of a vertex is a single string, not a list.
+- MAZE: exactly one vertex of type "IN" (the entry of the maze), exactly one vertex
+  of type "OUT" (the exit of the maze), and every other vertex is "NORMAL".
+- Graphs are undirected: the order of "node1" and "node2" in an edge does not matter.
+- ELEVATED: exactly one vertex of type "BASE" and every other vertex starts as "NORMAL".
+  "TOWER" and "CANDIDATE" are not generated: they appear later during the game.
+- "node1" and "node2" are the "label" of vertexes of the same graph ("graph_type").

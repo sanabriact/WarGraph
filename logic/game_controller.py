@@ -59,3 +59,17 @@ class GameController:
             for event in self._eventManager.popDueEvents(self._clock.getCurrentTime()):
                 pass   # pending: dispatch each event type to its handler
         self._clock.setAccumulator(accumulator)
+
+    # Commands called by the UI from the "newGame" screen
+
+    # Build a new game whose map is generated with AI.
+    def createWithAI(self):
+        pass   # pending: not implemented yet
+
+    # Build a new game whose map is loaded from a JSON file.
+    def loadFromJSON(self):
+        pass   # pending: not implemented yet
+
+    # Build a new game whose map is created manually by the player.
+    def createManually(self):
+        pass   # pending: not implemented yet
