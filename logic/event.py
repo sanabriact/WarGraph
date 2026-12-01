@@ -1,6 +1,6 @@
-"""Something scheduled to happen at a logical time.
-eventType says what happens (e.g. "arrival", "bridge_collapse") and data
-holds who is involved (soldiers, tower, bridge...)."""
+# Something scheduled to happen at a logical time.
+# eventType says what happens (e.g. "arrival", "bridge_collapse") and data
+# holds who is involved (soldiers, tower, bridge...).
 
 
 class Event:

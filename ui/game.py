@@ -1,5 +1,6 @@
 import pygame
 from ui.render.Button import Button
+from ui.file_selector import FileSelector
 
 # Class that generates all visual elements. All of Pygame lives here.
 class Game:
@@ -14,7 +15,10 @@ class Game:
         self._orchestrator = orchestrator
         self._font = pygame.font.SysFont(None, 36)
         self._titleFont = pygame.font.SysFont(None, 72)
+        self._messageFont = pygame.font.SysFont(None, 28)   # error messages under the buttons
         self._buttons = self._createButtons()    # List of buttons depending of the screen
+        # file explorer for the "Cargar desde JSON" button
+        self._fileSelector = FileSelector("Seleccionar escenario JSON", [("JSON", "*.json")])
         pygame.display.set_caption("WarGraph")
 
     def getDimensions(self):
@@ -77,11 +81,23 @@ class Game:
     def setTitleFont(self, titleFont):
         self._titleFont = titleFont
 
+    def getMessageFont(self):
+        return self._messageFont
+
+    def setMessageFont(self, messageFont):
+        self._messageFont = messageFont
+
     def getButtons(self):
         return self._buttons
 
     def setButtons(self, buttons):
         self._buttons = buttons
+
+    def getFileSelector(self):
+        return self._fileSelector
+
+    def setFileSelector(self, fileSelector):
+        self._fileSelector = fileSelector
 
     def _createButtons(self):
         # Build the buttons of every screen, centered horizontally
@@ -96,6 +112,7 @@ class Game:
                 Button("loadFromJson", "Cargar desde JSON", (x, 330, width, height)),
                 Button("createManually", "Crear Manualmente", (x, 410, width, height)),
             ],
+            "game": [],   # pending: "Flujo Pantalla Juego"
         }
 
     def run(self):
@@ -128,19 +145,31 @@ class Game:
                 self._currentScreen = "newGame"
         elif self._currentScreen == "newGame":
             if buttonId == "generateWithAI":
-                self._orchestrator.createWithAI()
+                self._showScenarioResult(self._orchestrator.createWithAI())
             elif buttonId == "loadFromJson":
-                self._orchestrator.loadFromJSON()
+                # 1. File selection: the explorer opens and the user picks the JSON file
+                path = self._fileSelector.selectFile()
+                if path:   # "" when the user closes the explorer without choosing a file
+                    self._showScenarioResult(self._orchestrator.loadFromJSON(path))
             elif buttonId == "createManually":
                 self._orchestrator.createManually()
 
+    # Valid scenario: go to the game screen. Invalid: stay on "newGame",
+    # where _draw shows the orchestrator's error message.
+    def _showScenarioResult(self, isValid):
+        if isValid:
+            self._currentScreen = "game"   # pending: "Flujo Pantalla Juego" renders the game
+
     def _draw(self):
         self._screen.fill((30, 30, 30))
-        
+
         if self._currentScreen == "start":
             self._drawTitle("WarGraph")
         elif self._currentScreen == "newGame":
             self._drawTitle("Nueva Partida")
+            errorMessage = self._orchestrator.getErrorMessage()
+            if errorMessage:
+                self._drawErrorMessage(errorMessage)
         for button in self._buttons[self._currentScreen]:
             self._drawButton(button)
         # pending: MapRenderer draws the map, graph and units on the game screen
@@ -150,8 +179,13 @@ class Game:
         surface = self._titleFont.render(text, True, (230, 230, 230))
         self._screen.blit(surface, surface.get_rect(center=(self._dimensions[0] // 2, 150)))
 
+    # Draw an error message in red under the buttons.
+    def _drawErrorMessage(self, text):
+        surface = self._messageFont.render(text, True, (230, 90, 90))
+        self._screen.blit(surface, surface.get_rect(center=(self._dimensions[0] // 2, 520)))
+
     def _drawButton(self, button):
-        """Draw a button, lighter while the mouse is over it."""
+        # Draw a button, lighter while the mouse is over it.
         hovered = button.rect.collidepoint(pygame.mouse.get_pos())
         
         if hovered:

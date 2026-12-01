@@ -1,4 +1,4 @@
-"""Tower that holds soldiers (aggregation: soldiers exist on their own)."""
+# Tower that holds soldiers (aggregation: soldiers exist on their own).
 
 from structures.queue import Queue
 

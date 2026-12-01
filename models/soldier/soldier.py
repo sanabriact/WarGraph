@@ -1,4 +1,4 @@
-"""Defensive units. Stats per type come from the statement (section 5)."""
+# Defensive units. Stats per type come from the statement (section 5).
 
 
 class Soldier:

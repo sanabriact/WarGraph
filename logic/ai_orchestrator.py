@@ -24,12 +24,6 @@ class AIOrchestrator:
     def setModel(self, model):
         self._model = model
 
-    def getPersistence(self):
-        return self._persistence
-
-    def setPersistence(self, persistence):
-        self._persistence = persistence
-
     def getSchemaPath(self):
         return self._schemaPath
 
@@ -66,8 +60,8 @@ class AIOrchestrator:
             self._errorMessage = "Could not read the JSON schema: " + str(error)
             return False
         
-        random = random.randint(1,2)
-        prompt = self.buildPrompt(schema, random)
+        randomChoice = random.randint(1,2)
+        prompt = self.buildPrompt(schema, randomChoice)
 
         # Model call
         try:

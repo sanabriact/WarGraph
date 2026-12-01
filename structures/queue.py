@@ -1,6 +1,6 @@
-"""Own queues, no standard library. Queue is FIFO (tower reservations);
-PriorityQueue is a binary min-heap for events ordered by
-(time, priority, sequence)."""
+# Own queues, no standard library. Queue is FIFO (tower reservations);
+# PriorityQueue is a binary min-heap for events ordered by
+# (time, priority, sequence).
 
 
 class Queue:

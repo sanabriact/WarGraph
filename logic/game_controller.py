@@ -1,14 +1,18 @@
+from logic.persistence import Persistence
+
 # Class that manages the game logic (Orquestator)
 
 class GameController:
-    def __init__(self, clock, eventManager, resourceManager, graph, towers, convoy, AIOrchestrator):
+    def __init__(self, clock, eventManager, resourceManager, graph, towers, convoy, aiOrchestrator):
         self._clock = clock                      # logical simulation clock (logic.clock.Clock)
         self._eventManager = eventManager        # simulation events (logic.event_manager.EventManager)
-        self._resourceManager = resourceManager  
-        self._graph = graph                      
-        self._towers = towers                    
+        self._resourceManager = resourceManager
+        self._graph = graph
+        self._towers = towers
         self._convoy = convoy
-        self.AIOrchestrator = AIOrchestrator            
+        self._aiOrchestrator = aiOrchestrator    # "Generar con IA" flow (logic.ai_orchestrator.AIOrchestrator)
+        self._scenario = None                    # dictionary of the last valid scenario (AI or JSON)
+        self._errorMessage = ""                  # why the last scenario failed, "" if it did not
 
     # Getters and setters
     def getClock(self):
@@ -47,6 +51,24 @@ class GameController:
     def setConvoy(self, convoy):
         self._convoy = convoy
 
+    def getAiOrchestrator(self):
+        return self._aiOrchestrator
+
+    def setAiOrchestrator(self, aiOrchestrator):
+        self._aiOrchestrator = aiOrchestrator
+
+    def getScenario(self):
+        return self._scenario
+
+    def setScenario(self, scenario):
+        self._scenario = scenario
+
+    def getErrorMessage(self):
+        return self._errorMessage
+
+    def setErrorMessage(self, errorMessage):
+        self._errorMessage = errorMessage
+
     # Turn real time into fixed logical ticks and process the due simulation events.
     def _update(self, realDelta):
         if self._clock.getStopped():
@@ -64,11 +86,41 @@ class GameController:
     # Commands called by the UI from the "newGame" screen
 
     # Build a new game whose map is generated with AI.
+    # Return True if the scenario is valid (kept in scenario); otherwise False with errorMessage.
     def createWithAI(self):
-        scenarioGenerated = self.AIOrchestrator.generateScenario()
-    # Build a new game whose map is loaded from a JSON file.
-    def loadFromJSON(self):
-        pass   # pending: not implemented yet
+        self._scenario = None
+
+        if not self._aiOrchestrator.generateScenario():
+            self._errorMessage = self._aiOrchestrator.getErrorMessage()
+            return False
+        
+        self._errorMessage = ""
+        self._scenario = Persistence.parseScenario(self._aiOrchestrator.getResponse())
+        return True   # pending: "Flujo Pantalla Juego" builds the game from scenario
+
+    # Build a new game whose map is loaded from the JSON file the user selected (path).
+    # Return True if the scenario is valid (kept in scenario); otherwise False with errorMessage.
+    def loadFromJSON(self, path):
+        self._scenario = None
+
+        # 2. Validate the imported JSON
+        try:
+            content = Persistence.readFile(path)
+        except (OSError, UnicodeDecodeError):
+            self._errorMessage = "No se pudo leer el archivo seleccionado."
+            return False
+        
+        errorMessage = Persistence.validateSchema(content)
+
+        # 3. Verification: invalid JSON goes back to the initial state with the error message
+        if errorMessage:
+            self._errorMessage = errorMessage
+            return False
+
+        # 4. Valid JSON schema
+        self._errorMessage = ""
+        self._scenario = Persistence.parseScenario(content)
+        return True   # pending: "Flujo Pantalla Juego" builds the game from scenario
 
     # Build a new game whose map is created manually by the player.
     def createManually(self):

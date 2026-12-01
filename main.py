@@ -24,7 +24,7 @@ model = config.get("GROQ_MODEL")
 if not api_key or not model:
     raise RuntimeError("GROQ_API_KEY or GROQ_MODEL in .env file are missing.")
 
-client = Groq(api_key)
+client = Groq(api_key=api_key)
 ai_orchestrator = AIOrchestrator(client, model)
 
 # Initialize orchestrator
