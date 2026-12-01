@@ -1,159 +1,191 @@
 import heapq
-from vertex import Vertex
+
+from structures.edge import Edge
+from structures.vertex import Vertex
+
 
 class Graph:
-    #Constructor
-    def __init__(self, id, weighted = True, directed = False):
-        self.id = id
-        self.vertexes = {}
-        self.weighted = weighted
-        self.directed = directed
-    
+    def __init__(self, id, weighted=True, directed=False):
+        self._id = id
+        self._vertexes = {}
+        self._weighted = weighted
+        self._directed = directed
+
     def getId(self):
-        return self.id
-    
+        return self._id
+
     def getVertexes(self):
-        return self.vertexes
-    
+        return self._vertexes
+
     def setVertex(self, vertex):
-        self.vertexes[vertex.getLabel()] = vertex
-    
+        self.insert(vertex)
+
     def isWeighted(self):
-        return self.weighted
-    
+        return self._weighted
+
     def isDirected(self):
-        return self.directed
-    
-    #Insert vertex method. (vertex label, vertex value, label list for relationating, weight list related to label list)    
-    def insert(self, label, value, adjacencyVertexes = [], weights = []):
-        vertex = Vertex(label,value)
-        
-        if len(self.vertexes) == 0:
-            self.vertexes.append(vertex)
-        else:
-            if (len(adjacencyVertexes) == 0):
-                self.vertexes.append(vertex)
-            else:
-                self._insert(vertex, adjacencyVertexes, weights)
+        return self._directed
 
-    def _insert(self, vertex, adjacencyVertexes, weights):
-        if len(adjacencyVertexes) == 0:
-            return
-        else:
-            adjacencyVertexLabel = adjacencyVertexes.pop(0)
-            adjacencyVertex = None
-            
-            for v in self.vertexes:
-                if v.getLabel() == adjacencyVertexLabel:
-                    adjacencyVertex = v
-            
-            if self._isWeighted():
-                asocied_weighted = weights.pop(0)
-                vertex.setAdjacentVertex(adjacencyVertex, asocied_weighted)
-                if not(self._isDirected()):
-                    adjacencyVertex.setAdjacentVertex(vertex, asocied_weighted)
-            else:
-                vertex.setAdjacentVertex(adjacencyVertex)
-                if not(self._isDirected()):
-                    adjacencyVertex.setAdjacentVertex(vertex)   
+    # Add a vertex or connect an edge whose endpoint labels are already in the graph.
+    def insert(self, item):
+        if isinstance(item, Vertex):
+            label = item.getLabel()
+            if label in self._vertexes and self._vertexes[label] is not item:
+                raise ValueError("A vertex with this label already exists")
+            self._vertexes[label] = item
+            return item
 
-            if vertex not in self.vertexes:
-                self.vertexes.append(vertex)                
-                
-            self._insert(vertex, adjacencyVertexes, weights)
-    
-    # Recursive solution to detect a cycle       
-    def hasCycle(self, solutionTree, start, reached, i = 0):
-        if start in reached or i == len(solutionTree):
-            return start in reached
-        else:
-            edge = solutionTree[i]
+        if isinstance(item, Edge):
+            labels = item.getLabels()
+            if len(labels) != 2 or labels[0] not in self._vertexes or labels[1] not in self._vertexes:
+                raise ValueError("Both edge endpoints must already exist in the graph")
+            self._vertexes[labels[0]].setEdge(item)
+            if not self._directed and labels[1] != labels[0]:
+                self._vertexes[labels[1]].setEdge(item)
+            return item
 
-            if edge[0] in reached or edge[1] in reached:
-                reached = reached + [edge[0], edge[1]]
-                solutionTree = solutionTree[:i] + solutionTree[i + 1:]
-                i = 0
-            else:
-                i += 1
+        raise TypeError("insert expects a Vertex or Edge instance")
 
-            return self.hasCycle(solutionTree, start, reached, i) 
-    
-    # ------ GRAPH THEORY ALGORITHMS---- #
-    
-    # Minimum Spanning Tree      
-    def prim(self):
-        if len(self.vertexes) == 0:
-            return []
-        else:
-            """ viewedVertexes = set()
-            # lessValueAdjacency = ... Pendiente
-            queue = []
-            solutionTree = []
-            solutionTree.append(lessValueAdjacency)
-            viewedVertexes.add(lessValueAdjacency[0])
-            viewedVertexes.add(lessValueAdjacency[1])
-                        
-            return self._prim(viewedVertexes, lessValueAdjacency, queue, solutionTree) """
-            
-    def _prim(self, viewed, lessValueAdjacency, queue, solution):
-        next = [lessValueAdjacency[0], lessValueAdjacency[1]]
+    # Check whether the available edges contain a cycle.
+    def hasCycle(self):
+        visited = set()
+        if self._directed:
+            active = set()
+            for label in self._vertexes:
+                if label not in visited and self._hasDirectedCycleFrom(label, visited, active):
+                    return True
+            return False
+        for label in self._vertexes:
+            if label not in visited and self._hasCycleFrom(label, None, visited):
+                return True
+        return False
+
+    def _hasDirectedCycleFrom(self, label, visited, active):
+        visited.add(label)
+        active.add(label)
+        for edge in self._vertexes[label].getEdges():
+            if edge.isAvailable():
+                nextLabel = self._getOtherLabel(edge, label)
+                if nextLabel is not None:
+                    if nextLabel in active:
+                        return True
+                    if nextLabel not in visited and self._hasDirectedCycleFrom(nextLabel, visited, active):
+                        return True
+        active.remove(label)
+        return False
+
+    def _hasCycleFrom(self, label, parentEdge, visited):
+        visited.add(label)
+        for edge in self._vertexes[label].getEdges():
+            if edge.isAvailable():
+                otherLabel = self._getOtherLabel(edge, label)
+                if otherLabel is not None:
+                    if otherLabel not in visited:
+                        if self._hasCycleFrom(otherLabel, edge, visited):
+                            return True
+                    elif edge is not parentEdge:
+                        return True
+        return False
+
+    # Return a minimum spanning tree, or a forest when no start label is given.
+    def prim(self, startLabel=None, weightKey="feet"):
+        if self._directed:
+            raise ValueError("Prim requires an undirected graph")
+        if startLabel is not None and startLabel not in self._vertexes:
+            raise ValueError("Start label must exist in the graph")
+
+        solution = []
+        visited = set()
         order = 0
-
-        while len(viewed) != len(self.vertexes):
-            for v in next:
-                """ PENDIENTE: for edge in v.getCostListWithObjects():
-                    if edge[1] not in viewed:
-                        heapq.heappush(queue, (edge[2], order, edge))
-                        order += 1 """
-
-            _, _, lessValueAdjacency = heapq.heappop(queue)
-
-            if lessValueAdjacency[1] in viewed:
-                next = []
-
-            if not self.hasCycle(solution, lessValueAdjacency[0], [lessValueAdjacency[1]]):
-                solution.append(lessValueAdjacency)
-                viewed.add(lessValueAdjacency[1])
-                next = [lessValueAdjacency[1]]
-
+        startLabels = [startLabel] if startLabel is not None else list(self._vertexes)
+        for currentStartLabel in startLabels:
+            if currentStartLabel not in visited:
+                visited.add(currentStartLabel)
+                queue = []
+                order = self._pushFrontier(currentStartLabel, visited, queue, order, weightKey)
+                while queue:
+                    weight, _, edge, nextLabel = heapq.heappop(queue)
+                    if nextLabel not in visited:
+                        visited.add(nextLabel)
+                        solution.append(edge)
+                        order = self._pushFrontier(nextLabel, visited, queue, order, weightKey)
         return solution
-    
-    # Minimum cost
-    def dijkstra(self, startLabel, endLabel):
-            if len(self.vertexes) == 0:
-                return []
-            else:
-                edgesByVertex, marks = self._getEdgesAndMarksByVertex(startLabel)
-                result = self._dijkstra(edgesByVertex, startLabel, marks)
-    
-                start = endLabel
-                road = ''
-                while start != startLabel:
-                    road += start + '<-'
-                    start = result[start][0]
-                    
-                road += startLabel 
-                return result, road
-            
-    def _dijkstra(self, edgesByVertex, startLabel, marks):
-        visitedVertexes = set()
-        queue = []
-        heapq.heappush(queue, (marks[startLabel][1], startLabel))
 
-        while len(queue) > 0:
-            actualCost, actualLabel = heapq.heappop(queue)
+    # Return distance records and the shortest path as vertex labels.
+    def dijkstra(self, startLabel, endLabel, weightKey="length"):
+        if startLabel not in self._vertexes or endLabel not in self._vertexes:
+            raise ValueError("Start and end labels must exist in the graph")
 
-            # V = (startV, endV, cost)
-            for v in edgesByVertex[actualLabel]:
-                if v[0] not in visitedVertexes:
-                    actualAdjacentVertexValue = marks[v[1]][1]
-                    newValue = marks[actualLabel][1] + v[2]
+        distances = {label: (None, float("inf")) for label in self._vertexes}
+        distances[startLabel] = (None, 0)
+        queue = [(0, 0, startLabel)]
+        order = 1
+        visited = set()
 
-                    if newValue < actualAdjacentVertexValue:
-                        marks[v[1]] = (actualLabel, newValue)
-                        heapq.heappush(queue, (newValue, v[1]))
+        while queue:
+            currentDistance, _, currentLabel = heapq.heappop(queue)
+            if currentLabel not in visited:
+                visited.add(currentLabel)
+                if currentLabel == endLabel:
+                    break
 
-            visitedVertexes.add(v[0])
+                for edge in self._vertexes[currentLabel].getEdges():
+                    if edge.isAvailable():
+                        nextLabel = self._getOtherLabel(edge, currentLabel)
+                        if nextLabel is not None and nextLabel not in visited:
+                            edgeWeight = self._getEdgeWeight(edge, weightKey) if self._weighted else 1
+                            if edgeWeight < 0:
+                                raise ValueError("Dijkstra requires non-negative edge weights")
+                            candidateDistance = currentDistance + edgeWeight
+                            if candidateDistance < distances[nextLabel][1]:
+                                distances[nextLabel] = (currentLabel, candidateDistance)
+                                heapq.heappush(queue, (candidateDistance, order, nextLabel))
+                                order += 1
 
-        return marks
-                   
+        if distances[endLabel][1] == float("inf"):
+            return distances, []
+
+        path = []
+        currentLabel = endLabel
+        while currentLabel is not None:
+            path.append(currentLabel)
+            currentLabel = distances[currentLabel][0]
+        path.reverse()
+        return distances, path
+
+    def _pushFrontier(self, label, visited, queue, order, weightKey):
+        for edge in self._vertexes[label].getEdges():
+            if edge.isAvailable():
+                nextLabel = self._getOtherLabel(edge, label)
+                if nextLabel is not None and nextLabel not in visited:
+                    weight = self._getEdgeWeight(edge, weightKey) if self._weighted else 1
+                    heapq.heappush(queue, (weight, order, edge, nextLabel))
+                    order += 1
+        return order
+
+    def _getOtherLabel(self, edge, label):
+        firstLabel, secondLabel = edge.getLabels()
+        if firstLabel == label:
+            return secondLabel
+        if not self._directed and secondLabel == label:
+            return firstLabel
+        return None
+
+    def _getEdgeWeight(self, edge, weightKey):
+        if weightKey == "length":
+            return edge.getLength()
+        if weightKey == "resistance":
+            return edge.getResistance()
+        if weightKey == "danger":
+            return edge.getDanger()
+        if weightKey in ("feet", "motorcycle"):
+            times = edge.getTimes()
+            if isinstance(times, dict):
+                value = times.get(weightKey)
+                if value is not None:
+                    return value
+            elif isinstance(times, (list, tuple)):
+                for time in times:
+                    if isinstance(time, dict) and weightKey in time:
+                        return time[weightKey]
+        raise ValueError("Unknown edge weight: " + str(weightKey))

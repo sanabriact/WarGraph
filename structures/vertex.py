@@ -1,38 +1,35 @@
 class Vertex:
-    # Constructor with initial vertex type of normal.
-    def __init__(self, id, label, x, y, type = "NORMAL"):
-        self.id = id
-        self.label = label
-        self.coordinates = (x,y)
-        self.type = type
-        self.edges = []
+    def __init__(self, id, label, x, y, type="NORMAL"):
+        self._id = id
+        self._label = label
+        self._coordinates = (x, y)
+        self._type = type
+        self._edges = []
 
-    # Getters and setters for each atribute
     def getId(self):
-        return self.id
-    
+        return self._id
+
     def getLabel(self):
-        return self.label
+        return self._label
 
     def setLabel(self, label):
-        self.label = label
+        self._label = label
 
     def getCoordinates(self):
-        return self.coordinates
-    
+        return self._coordinates
+
     def setCoordinates(self, x, y):
-        self.coordinates = (x,y)
-    
+        self._coordinates = (x, y)
+
     def getType(self):
-        return self.type
-    
-    def setType(self, newType):
-        self.type = newType
-            
+        return self._type
+
+    def setType(self, type):
+        self._type = type
+
     def getEdges(self):
-        return self.edges
+        return self._edges
 
     def setEdge(self, edge):
-        # Check if edge isn't already in the list
-        if edge not in self.edges:
-            self.edges.append(edge)
+        if edge not in self._edges:
+            self._edges.append(edge)

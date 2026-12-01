@@ -1,44 +1,44 @@
 class Edge:
-    # Constructor
-    def __init__(self, label1, label2, resistance, times = None, length = 0):
-        self.labels = (label1, label2)
-        self.available = True
-        self.resistance = resistance
-        self.times = times
-        self.danger = 0
-        self.length = length
-    
-    # Getters and setters
+    def __init__(self, label1, label2, resistance, times=None, length=0):
+        self._labels = (label1, label2)
+        self._available = True
+        self._resistance = resistance
+        self._times = times
+        self._danger = 0
+        self._length = length
+
     def getLabels(self):
-        return self.labels
-    
+        return self._labels
+
     def setLabels(self, label1, label2):
-        self.labels = (label1, label2)
-        
+        self._labels = (label1, label2)
+
     def getResistance(self):
-        return self.resistance
-    
-    def setResistance(self, newValue):
-        self.resistance = newValue
-    
+        return self._resistance
+
+    def setResistance(self, resistance):
+        self._resistance = resistance
+
     def isAvailable(self):
-        return self.available
-    
-    def setAvailable(self, flag):
-        self.available = flag
+        return self._available
+
+    def setAvailable(self, available):
+        self._available = available
 
     def getTimes(self):
-        return self.times
-    
-    def setTimes(self, newTimes):
-        self.times = newTimes
-    
+        return self._times
+
+    def setTimes(self, times):
+        self._times = times
+
     def getDanger(self):
-        return self.danger
-    
-    def setDanger(self, newDanger):
-        self.danger = newDanger
-        
+        return self._danger
+
+    def setDanger(self, danger):
+        self._danger = danger
+
     def getLength(self):
-        return self.length
-    
+        return self._length
+
+    def setLength(self, length):
+        self._length = length
