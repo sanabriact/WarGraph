@@ -1,5 +1,6 @@
 import pygame
 from ui.render.Button import Button
+from ui.render.NumberInput import NumberInput
 from ui.file_selector import FileSelector
 
 # Class that generates all visual elements. All of Pygame lives here.
@@ -17,6 +18,7 @@ class Game:
         self._titleFont = pygame.font.SysFont(None, 72)
         self._messageFont = pygame.font.SysFont(None, 28)   # error messages under the buttons
         self._buttons = self._createButtons()    # List of buttons depending of the screen
+        self._settingsInputs = self._createSettingsInputs()   # Fields of the "settings" screen
         self._fileSelector = FileSelector("Seleccionar escenario JSON", [("JSON", "*.json")]) # File explorer for the "Cargar desde JSON" button
         pygame.display.set_caption("WarGraph")
 
@@ -92,6 +94,12 @@ class Game:
     def setButtons(self, buttons):
         self._buttons = buttons
 
+    def getSettingsInputs(self):
+        return self._settingsInputs
+
+    def setSettingsInputs(self, settingsInputs):
+        self._settingsInputs = settingsInputs
+
     def getFileSelector(self):
         return self._fileSelector
 
@@ -102,6 +110,8 @@ class Game:
         # Build the buttons of every screen, centered horizontally
         width, height = 320, 60
         x = (self._dimensions[0] - width) // 2
+        gap = 20                                          # space between two buttons on the same row
+        leftX = (self._dimensions[0] - 2 * width - gap) // 2
         return {
             "start": [
                 Button("newGame", "Nueva Partida", (x, 330, width, height)),
@@ -111,8 +121,25 @@ class Game:
                 Button("loadFromJson", "Cargar desde JSON", (x, 330, width, height)),
                 Button("createManually", "Crear Manualmente", (x, 410, width, height)),
             ],
+            "settings": [
+                Button("back", "Volver", (leftX, 560, width, height)),
+                Button("save", "Guardar", (leftX + width + gap, 560, width, height)),
+            ],
             "game": [],   # pending: "Flujo Pantalla Juego"
         }
+
+    def _createSettingsInputs(self):
+        # One field per configurable value. The id is the key used by GameController.readSettings
+        width, height = 200, 40
+        x = self._dimensions[0] // 2 + 20     # fields on the right half, labels on the left
+        return [
+            NumberInput("config_towers", "Máximo de torres (k)", (x, 200, width, height), False),
+            NumberInput("config_score_time", "Tiempo de referencia del puntaje (D0)", (x, 250, width, height), True),
+            NumberInput("config_angle", "Ángulo (theta)", (x, 300, width, height), True),
+            NumberInput("config_helicopter_uses", "Usos del helicóptero (hn)", (x, 350, width, height), False),
+            NumberInput("config_evading_damage_time", "Tiempo dispuesto a perder para evitar daños (alpha)", (x, 400, width, height), True),
+            NumberInput("config_bridges_reconstruction_time", "Tiempo de reconstrucción de puentes (tp)", (x, 450, width, height), True),
+        ]
 
     def run(self):
         # Main loop: runs until the user closes the window.
@@ -131,6 +158,10 @@ class Game:
             if inputEvent.type == pygame.QUIT:
                 self._running = False
                 break
+            # The fields of the settings screen read clicks and typed keys
+            if self._currentScreen == "settings":
+                for numberInput in self._settingsInputs:
+                    numberInput.handleInput(inputEvent)
             # Only the buttons of the current screen can be clicked
             for button in self._buttons[self._currentScreen]:
                 if button.wasClicked(inputEvent):
@@ -153,6 +184,32 @@ class Game:
                     self._showScenarioResult(self._orchestrator.loadFromJSON(path))
             elif buttonId == "createManually":
                 self._orchestrator.createManually()
+                self._openSettings()
+
+        elif self._currentScreen == "settings":
+            if buttonId == "save":
+                # Valid values: go to "Flujo Pantalla Juego". Invalid: stay here with the error message
+                if self._orchestrator.saveSettings(self._readSettingsInputs()):
+                    self._currentScreen = "game"   # pending: "Flujo Pantalla Juego" renders the game
+            elif buttonId == "back":
+                # The typed values are discarded: Settings only changes with "Guardar"
+                self._orchestrator.setErrorMessage("")
+                self._currentScreen = "newGame"
+
+    # Show the settings screen with the current values of Settings (the default ones the first time).
+    def _openSettings(self):
+        values = self._orchestrator.readSettings()
+        for numberInput in self._settingsInputs:
+            numberInput.setText(str(values[numberInput.getId()]))
+            numberInput.setActive(False)
+        self._currentScreen = "settings"
+
+    # Values typed on the settings screen, keyed by the id of each field.
+    def _readSettingsInputs(self):
+        values = {}
+        for numberInput in self._settingsInputs:
+            values[numberInput.getId()] = numberInput.toNumber()
+        return values
 
     # Valid scenario: go to the game screen. Invalid: stay on "newGame",
     # where _draw shows the orchestrator's error message.
@@ -170,7 +227,14 @@ class Game:
             errorMessage = self._orchestrator.getErrorMessage()
             if errorMessage:
                 self._drawErrorMessage(errorMessage)
-                
+        elif self._currentScreen == "settings":
+            self._drawTitle("Configuración")
+            for numberInput in self._settingsInputs:
+                self._drawNumberInput(numberInput)
+            errorMessage = self._orchestrator.getErrorMessage()
+            if errorMessage:
+                self._drawErrorMessage(errorMessage)
+
         for button in self._buttons[self._currentScreen]:
             self._drawButton(button)
         
@@ -200,3 +264,23 @@ class Game:
         
         label = self._font.render(button.name, True, (240, 240, 240))
         self._screen.blit(label, label.get_rect(center=button.rect.center))
+
+    def _drawNumberInput(self, numberInput):
+        # Draw the label on the left and the field on the right, highlighted while it is selected.
+        rect = numberInput.getRect()
+        label = self._messageFont.render(numberInput.getLabel(), True, (230, 230, 230))
+        self._screen.blit(label, label.get_rect(midright=(rect.left - 20, rect.centery)))
+
+        if numberInput.getActive():
+            borderColor = (150, 200, 150)
+        else:
+            borderColor = (200, 200, 200)
+
+        pygame.draw.rect(self._screen, (45, 45, 45), rect, border_radius=6)
+        pygame.draw.rect(self._screen, borderColor, rect, width=2, border_radius=6)
+
+        text = numberInput.getText()
+        if numberInput.getActive():
+            text += "|"   # cursor
+        surface = self._font.render(text, True, (240, 240, 240))
+        self._screen.blit(surface, surface.get_rect(midleft=(rect.left + 10, rect.centery)))

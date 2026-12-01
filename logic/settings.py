@@ -1,12 +1,14 @@
+# Configurable values of a game. Each attribute matches one "params" key of
+# data/scenario_schema.txt (shown next to it), except dimensions, which is not in the JSON.
 class Settings:
     def __init__(self, dimensions, k, do, theta, hn, alpha, tp):
-        self._dimensions = dimensions  # [width, height]
-        self._k = k                    # max number of towers
-        self._do = do                  # D0, reference time in S(p)
-        self._theta = theta
-        self._hn = hn
-        self._alpha = alpha            # danger weight in w(e) = t(e) + alpha * P(e)
-        self._tp = tp
+        self._dimensions = dimensions  # [width, height] of the map
+        self._k = k                    # config_towers: max number of towers
+        self._do = do                  # config_score_time: D0, reference time in S(p)
+        self._theta = theta            # config_angle: angle in degrees (0 to 360)
+        self._hn = hn                  # config_helicopter_uses: times the helicopter can be used
+        self._alpha = alpha            # config_evading_damage_time: time the convoy is willing to lose to avoid damage
+        self._tp = tp                  # config_bridges_reconstruction_time: time to rebuild a bridge
 
     def getDimensions(self):
         return self._dimensions

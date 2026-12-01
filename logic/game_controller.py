@@ -1,4 +1,5 @@
 from logic.persistence import Persistence
+from logic.settings import Settings
 
 # Class that manages the game logic (Orquestator)
 class GameController:
@@ -11,7 +12,9 @@ class GameController:
         self._convoy = convoy
         self._aiOrchestrator = aiOrchestrator    # "Generar con IA" flow (logic.ai_orchestrator.AIOrchestrator)
         self._scenario = None                    # dictionary of the last valid scenario (AI or JSON)
-        self._errorMessage = ""                  # why the last scenario failed, "" if it did not
+        self._errorMessage = ""                  # why the last scenario or settings failed, "" if they did not
+        # Configurable values of the game, starting with the default ones
+        self._settings = Settings(dimensions=[1280, 720], k=5, do=60, theta=90, hn=3, alpha=10, tp=30)
 
     # Getters and setters
     def getClock(self):
@@ -68,6 +71,12 @@ class GameController:
     def setErrorMessage(self, errorMessage):
         self._errorMessage = errorMessage
 
+    def getSettings(self):
+        return self._settings
+
+    def setSettings(self, settings):
+        self._settings = settings
+
     # Turn real time into fixed logical ticks and process the due simulation events.
     def _update(self, realDelta):
         if self._clock.getStopped():
@@ -122,5 +131,36 @@ class GameController:
         return True   # pending: "Flujo Pantalla Juego" builds the game from scenario
 
     # Build a new game whose map is created manually by the player.
+    # It starts with the settings screen, so there is no scenario and no error yet.
     def createManually(self):
-        pass   # pending: not implemented yet
+        self._scenario = None
+        self._errorMessage = ""
+
+    # --------- Commands called by the UI from the "settings" screen ----------
+    # Current settings as simple data for the UI, keyed by the "params" names of the JSON schema.
+    def readSettings(self):
+        return {
+            "config_towers": self._settings.getK(),
+            "config_score_time": self._settings.getDo(),
+            "config_angle": self._settings.getTheta(),
+            "config_helicopter_uses": self._settings.getHn(),
+            "config_evading_damage_time": self._settings.getAlpha(),
+            "config_bridges_reconstruction_time": self._settings.getTp(),
+        }
+
+    # Save the values the player typed (same keys as readSettings) into Settings.
+    # Return True if they are valid; otherwise False with errorMessage and Settings unchanged.
+    def saveSettings(self, values):
+        errorMessage = Persistence.validateSettings(values)
+        if errorMessage:
+            self._errorMessage = errorMessage
+            return False
+
+        self._errorMessage = ""
+        self._settings.setK(values["config_towers"])
+        self._settings.setDo(values["config_score_time"])
+        self._settings.setTheta(values["config_angle"])
+        self._settings.setHn(values["config_helicopter_uses"])
+        self._settings.setAlpha(values["config_evading_damage_time"])
+        self._settings.setTp(values["config_bridges_reconstruction_time"])
+        return True   # pending: "Flujo Pantalla Juego" builds the game with these settings

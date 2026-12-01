@@ -1,8 +1,9 @@
 import json
 
 # Reads scenario JSON files and checks that they follow data/scenario_schema.txt.
-# Every method is static: Persistence keeps no state. It is used by both the
-# "Cargar desde JSON" flow (GameController) and the "Generar con IA" flow (AIOrchestrator).
+# Every method is static: Persistence keeps no state. It is used by the
+# "Cargar desde JSON" flow (GameController), the "Generar con IA" flow (AIOrchestrator)
+# and the settings screen of "Crear Manualmente" (GameController).
 # Error messages are in Spanish because Game shows them on screen.
 class Persistence:
 
@@ -30,6 +31,18 @@ class Persistence:
             errorMessage = validator(data)
             if errorMessage:
                 return errorMessage
+        return ""
+
+    # Return "" if the values typed on the settings screen are valid, otherwise the error message.
+    # values: dictionary "params" key -> number, or None when the field is not a number.
+    @staticmethod
+    def validateSettings(values):
+        for value in values.values():
+            if not Persistence._isNumber(value):
+                return "Todos los campos deben tener un número."
+            if value < 0:
+                return "Ningún valor puede ser negativo."
+            # Pending: add here the other rules of each value (e.g. config_towers > 1, config_angle <= 360)
         return ""
 
     # Turn a content already validated with validateSchema into a dictionary.
