@@ -1,13 +1,14 @@
 # Class that manages the game logic (Orquestator)
 
 class GameController:
-    def __init__(self, clock, eventManager, resourceManager, graph, towers, convoy):
+    def __init__(self, clock, eventManager, resourceManager, graph, towers, convoy, AIOrchestrator):
         self._clock = clock                      # logical simulation clock (logic.clock.Clock)
         self._eventManager = eventManager        # simulation events (logic.event_manager.EventManager)
         self._resourceManager = resourceManager  
         self._graph = graph                      
         self._towers = towers                    
-        self._convoy = convoy                    
+        self._convoy = convoy
+        self.AIOrchestrator = AIOrchestrator            
 
     # Getters and setters
     def getClock(self):
@@ -64,8 +65,7 @@ class GameController:
 
     # Build a new game whose map is generated with AI.
     def createWithAI(self):
-        pass   # pending: not implemented yet
-
+        scenarioGenerated = self.AIOrchestrator.generateScenario()
     # Build a new game whose map is loaded from a JSON file.
     def loadFromJSON(self):
         pass   # pending: not implemented yet
