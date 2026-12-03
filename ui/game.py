@@ -1,6 +1,8 @@
 import pygame
-from ui.render.Button import Button
-from ui.render.NumberInput import NumberInput
+from functools import partial
+from ui.render.button import Button
+from ui.render.map_renderer import MapRenderer
+from ui.render.number_input import NumberInput
 from ui.file_selector import FileSelector
 
 # Class that generates all visual elements. All of Pygame lives here.
@@ -17,8 +19,17 @@ class Game:
         self._font = pygame.font.SysFont(None, 36)
         self._titleFont = pygame.font.SysFont(None, 72)
         self._messageFont = pygame.font.SysFont(None, 28)   # error messages under the buttons
-        self._buttons = self._createButtons()    # List of buttons depending of the screen
         self._settingsInputs = self._createSettingsInputs()   # Fields of the "settings" screen
+
+        mapArea = pygame.Rect(0, 0, dimensions[0] - 360, dimensions[1])
+        self._mapRenderer = MapRenderer({}, mapArea.size, mapArea)
+        self._dragStart = None
+        self._edgeEndpoints = None
+        dialog = self._edgeDialogRect()
+        self._edgeInputs = [
+            NumberInput("resistance", "Resistencia", (dialog.centerx, dialog.y + 75, 150, 40), allowDecimals=True)
+        ]
+        self._buttons = self._createButtons()
         self._fileSelector = FileSelector("Seleccionar escenario JSON", [("JSON", "*.json")]) # File explorer for the "Cargar desde JSON" button
         pygame.display.set_caption("WarGraph")
 
@@ -100,11 +111,40 @@ class Game:
     def setSettingsInputs(self, settingsInputs):
         self._settingsInputs = settingsInputs
 
+    def getMapRenderer(self):
+        return self._mapRenderer
+
+    def setMapRenderer(self, mapRenderer):
+        self._mapRenderer = mapRenderer
+
+    def getDragStart(self):
+        return self._dragStart
+
+    def setDragStart(self, dragStart):
+        self._dragStart = dragStart
+
+    def getEdgeEndpoints(self):
+        return self._edgeEndpoints
+
+    def setEdgeEndpoints(self, edgeEndpoints):
+        self._edgeEndpoints = edgeEndpoints
+
+    def getEdgeInputs(self):
+        return self._edgeInputs
+
+    def setEdgeInputs(self, edgeInputs):
+        self._edgeInputs = edgeInputs
+
     def getFileSelector(self):
         return self._fileSelector
 
     def setFileSelector(self, fileSelector):
         self._fileSelector = fileSelector
+
+    def _edgeDialogRect(self):
+        dialog = pygame.Rect(0, 0, 480, 230)
+        dialog.center = self._mapRenderer.getMapArea().center
+        return dialog
 
     def _createButtons(self):
         # Build the buttons of every screen, centered horizontally
@@ -112,6 +152,8 @@ class Game:
         x = (self._dimensions[0] - width) // 2
         gap = 20                                          # space between two buttons on the same row
         leftX = (self._dimensions[0] - 2 * width - gap) // 2
+        panelX = self._dimensions[0] - 340
+        dialog = self._edgeDialogRect()
         return {
             "start": [
                 Button("newGame", "Nueva Partida", (x, 330, width, height)),
@@ -125,7 +167,15 @@ class Game:
                 Button("back", "Volver", (leftX, 560, width, height)),
                 Button("save", "Guardar", (leftX + width + gap, 560, width, height)),
             ],
-            "game": [],   # pending: "Flujo Pantalla Juego"
+            "game": [
+                Button("editMaze", "Crear laberinto (Gm)", (panelX, 130, width, height)),
+                Button("editElevated", "Editar elevado (Ge)", (panelX, 210, width, height)),
+                Button("finishMap", "Finalizar creación", (panelX, 290, width, height)),
+            ],
+            "edge": [
+                Button("back", "Cancelar", (dialog.centerx - 170, dialog.bottom - 62, 160, 44)),
+                Button("saveEdge", "Guardar", (dialog.centerx + 10, dialog.bottom - 62, 160, 44)),
+            ],
         }
 
     def _createSettingsInputs(self):
@@ -133,10 +183,10 @@ class Game:
         width, height = 200, 40
         x = self._dimensions[0] // 2 + 20     # fields on the right half, labels on the left
         return [
-            NumberInput("config_towers", "Máximo de torres (k)", (x, 200, width, height), False),
+            NumberInput("config_towers", "Máximo de torres (k)", (x, 200, width, height), allowDecimals=True),
             NumberInput("config_score_time", "Tiempo de referencia del puntaje (D0)", (x, 250, width, height), True),
             NumberInput("config_angle", "Ángulo (theta)", (x, 300, width, height), True),
-            NumberInput("config_helicopter_uses", "Usos del helicóptero (hn)", (x, 350, width, height), False),
+            NumberInput("config_helicopter_uses", "Usos del helicóptero (hn)", (x, 350, width, height), allowDecimals=True),
             NumberInput("config_evading_damage_time", "Tiempo dispuesto a perder para evitar daños (alpha)", (x, 400, width, height), True),
             NumberInput("config_bridges_reconstruction_time", "Tiempo de reconstrucción de puentes (tp)", (x, 450, width, height), True),
         ]
@@ -162,11 +212,75 @@ class Game:
             if self._currentScreen == "settings":
                 for numberInput in self._settingsInputs:
                     numberInput.handleInput(inputEvent)
+            elif self._currentScreen == "edge":
+                for numberInput in self._edgeInputs:
+                    numberInput.handleInput(inputEvent)
+            elif self._currentScreen == "game":
+                self._handleMapInput(inputEvent)
+                if self._currentScreen != "game":
+                    continue
             # Only the buttons of the current screen can be clicked
-            for button in self._buttons[self._currentScreen]:
+            for button in self._visibleButtons(self._currentScreen):
                 if button.wasClicked(inputEvent):
                     self._onButtonClicked(button.id)
                     break
+
+    def _visibleButtons(self, screenName):
+        buttons = self._buttons[screenName]
+        if screenName != "game":
+            return buttons
+        if self._orchestrator.getEditMode() == "finished":
+            return []
+
+        visible = []
+        for button in buttons:
+            if button.id != "editMaze" or self._orchestrator.canEdit("MAZE"):
+                visible.append(button)
+        return visible
+
+    def _handleMapInput(self, event):
+        mode = self._orchestrator.getEditMode()
+        if mode not in ("MAZE", "ELEVATED"):
+            return
+        renderer = self._mapRenderer
+        graph = self._orchestrator.getGraph()[mode]
+        scale = renderer.getScale(self._orchestrator.getScenario())
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self._dragStart = None
+            if renderer.getMapArea().collidepoint(event.pos):
+                self._dragStart = (event.pos, renderer.findVertex(graph, event.pos, scale))
+        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1 and self._dragStart is not None:
+            start, origin = self._dragStart
+            self._dragStart = None
+            if not renderer.getMapArea().collidepoint(event.pos):
+                return
+            destination = renderer.findVertex(graph, event.pos, scale)
+            if origin is not None and destination is not None and origin != destination:
+                self._openEdge(origin, destination)
+            elif origin is None and destination is None and pygame.Vector2(start).distance_to(event.pos) <= 4:
+                coordinates = renderer.toMap(event.pos, scale)
+                if coordinates is not None:
+                    self._orchestrator.addMapVertex(coordinates)
+        elif event.type == pygame.KEYDOWN and mode == "MAZE" and event.key in (pygame.K_i, pygame.K_o):
+            label = renderer.findVertex(graph, pygame.mouse.get_pos(), scale)
+            role = "IN"
+            if event.key == pygame.K_o:
+                role = "OUT"
+            self._orchestrator.markMazeVertex(label, role)
+        elif event.type == pygame.WINDOWFOCUSLOST:
+            self._dragStart = None
+
+    def _openEdge(self, origin, destination):
+        self._edgeEndpoints = (origin, destination)
+        existing = self._orchestrator.getMapEdge(origin, destination)
+        text = ""
+        if existing is not None:
+            text = str(existing.getResistance())
+
+        self._edgeInputs[0].setText(text)
+        self._edgeInputs[0].setActive(True)
+        self._orchestrator.setErrorMessage("")
+        self._currentScreen = "edge"
 
     def _onButtonClicked(self, buttonId):
         # Decide what to do with a click depending on the current screen.
@@ -183,22 +297,41 @@ class Game:
                 if path:   # "" when the user closes the explorer without choosing a file
                     self._showScenarioResult(self._orchestrator.loadFromJSON(path))
             elif buttonId == "createManually":
-                self._orchestrator.createManually()
-                self._openSettings()
+                values = self._orchestrator.createManually()
+                self._openSettings(values)
 
         elif self._currentScreen == "settings":
             if buttonId == "save":
                 # Valid values: go to "Flujo Pantalla Juego". Invalid: stay here with the error message
                 if self._orchestrator.saveSettings(self._readSettingsInputs()):
-                    self._currentScreen = "game"   # pending: "Flujo Pantalla Juego" renders the game
+                    self._currentScreen = "game"
             elif buttonId == "back":
                 # The typed values are discarded: Settings only changes with "Guardar"
                 self._orchestrator.setErrorMessage("")
                 self._currentScreen = "newGame"
 
+        elif self._currentScreen == "game":
+            self._dragStart = None
+            if buttonId == "finishMap":
+                self._orchestrator.finishMap()
+            elif buttonId == "editMaze":
+                self._orchestrator.selectLayer("MAZE")
+            elif buttonId == "editElevated":
+                self._orchestrator.selectLayer("ELEVATED")
+
+        elif self._currentScreen == "edge":
+            if buttonId == "saveEdge":
+                origin, destination = self._edgeEndpoints
+                resistance = self._edgeInputs[0].toNumber()
+                if not self._orchestrator.saveMapEdge(origin, destination, resistance=resistance):
+                    return
+
+            self._edgeEndpoints = None
+            self._orchestrator.setErrorMessage("")
+            self._currentScreen = "game"
+
     # Show the settings screen with the current values of Settings (the default ones the first time).
-    def _openSettings(self):
-        values = self._orchestrator.readSettings()
+    def _openSettings(self, values):
         for numberInput in self._settingsInputs:
             numberInput.setText(str(values[numberInput.getId()]))
             numberInput.setActive(False)
@@ -215,7 +348,7 @@ class Game:
     # where _draw shows the orchestrator's error message.
     def _showScenarioResult(self, isValid):
         if isValid:
-            self._currentScreen = "game"   # pending: "Flujo Pantalla Juego" renders the game
+            self._currentScreen = "game"
 
     def _draw(self):
         self._screen.fill((30, 30, 30))
@@ -235,11 +368,77 @@ class Game:
             if errorMessage:
                 self._drawErrorMessage(errorMessage)
 
-        for button in self._buttons[self._currentScreen]:
+        elif self._currentScreen == "game":
+            self._drawMap()
+        elif self._currentScreen == "edge":
+            self._drawMap()
+            for button in self._visibleButtons("game"):
+                self._drawButton(button)
+            self._drawEdgeDialog()
+
+        for button in self._visibleButtons(self._currentScreen):
             self._drawButton(button)
         
-        # pending: MapRenderer draws the map, graph and units on the game screen
         pygame.display.flip()
+
+    def _drawEdgeDialog(self):
+        dialog = self._edgeDialogRect()
+        pygame.draw.rect(self._screen, (38, 36, 48), dialog, border_radius=8)
+        pygame.draw.rect(self._screen, (222, 190, 125), dialog, width=2, border_radius=8)
+
+        origin, destination = self._edgeEndpoints
+        title = self._font.render(f"Arista {origin} – {destination}", True, (248, 237, 208))
+        oldClip = self._screen.get_clip()
+        self._screen.set_clip(dialog.inflate(-16, -8))
+        self._screen.blit(title, title.get_rect(center=(dialog.centerx, dialog.y + 36)))
+        self._drawNumberInput(self._edgeInputs[0])
+
+        error = self._orchestrator.getErrorMessage()
+        if error:
+            message = self._messageFont.render(error, True, (255, 152, 143))
+            self._screen.blit(message, message.get_rect(center=(dialog.centerx, dialog.y + 141)))
+        self._screen.set_clip(oldClip)
+
+    def _drawMap(self):
+        renderer = self._mapRenderer
+        area = renderer.getMapArea()
+        scale = renderer.getScale(self._orchestrator.getScenario())
+        self._screen.set_clip(area)
+        self._orchestrator.renderMap(partial(renderer.drawTerrain, self._screen),
+                                     partial(renderer.drawGraph, self._screen, scale=scale))
+        if self._dragStart is not None and self._dragStart[1] is not None:
+            graph = self._orchestrator.getGraph()[self._orchestrator.getEditMode()]
+            node = graph.getVertexes()[self._dragStart[1]]
+            pygame.draw.line(self._screen, (254, 218, 105), renderer.toScreen(node.getCoordinates(), scale),
+                             pygame.mouse.get_pos(), 3)
+        self._screen.set_clip(None)
+        panel = pygame.Rect(area.right, 0, self._dimensions[0] - area.right, area.height)
+        self._screen.fill((30, 28, 42), panel)
+        x = panel.left + 20
+        title = self._font.render("Editor de mapa", True, (248, 237, 208))
+        self._screen.blit(title, (x, 26))
+        mode = self._orchestrator.getEditMode()
+        statuses = {"select": "Selecciona un grafo", "MAZE": "Editando el laberinto",
+                    "ELEVATED": "Editando el grafo elevado", "finished": "Creación finalizada"}
+        self._screen.blit(self._messageFont.render(statuses[mode], True, (246, 198, 98)), (x, 75))
+        if mode in ("MAZE", "ELEVATED"):
+            self._panelText("Haz clic para crear un nodo. Arrastra entre dos nodos para crear o editar su arista.", x, 380)
+        if mode == "MAZE":
+            self._panelText("Sobre un nodo, pulsa I para marcar IN u O para marcar OUT.", x, 465)
+        if self._currentScreen == "game" and self._orchestrator.getErrorMessage():
+            self._panelText(self._orchestrator.getErrorMessage(), x, 550, (255, 152, 143))
+
+    def _panelText(self, message, x, y, color=(224, 221, 215)):
+        line = ""
+        for word in message.split():
+            candidate = (line + " " + word).strip()
+            if line and self._messageFont.size(candidate)[0] > self._dimensions[0] - x - 20:
+                self._screen.blit(self._messageFont.render(line, True, color), (x, y))
+                y += self._messageFont.get_linesize()
+                line = word
+            else:
+                line = candidate
+        self._screen.blit(self._messageFont.render(line, True, color), (x, y))
 
     def _drawTitle(self, text):
         surface = self._titleFont.render(text, True, (230, 230, 230))

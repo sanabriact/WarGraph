@@ -1,4 +1,5 @@
 import json
+from math import isfinite
 
 # Reads scenario JSON files and checks that they follow data/scenario_schema.txt.
 # Every method is static: Persistence keeps no state. It is used by the
@@ -37,12 +38,17 @@ class Persistence:
     # values: dictionary "params" key -> number, or None when the field is not a number.
     @staticmethod
     def validateSettings(values):
-        for value in values.values():
-            if not Persistence._isNumber(value):
-                return "Todos los campos deben tener un número."
-            if value < 0:
-                return "Ningún valor puede ser negativo."
-            # Pending: add here the other rules of each value (e.g. config_towers > 1, config_angle <= 360)
+        rules = Persistence._settingsRules()
+        if not isinstance(values, dict) or values.keys() != rules.keys():
+            return "La configuración debe incluir los seis parámetros del escenario."
+
+        for key, (check, description) in rules.items():
+            value = values[key]
+            if not Persistence._isNumber(value) or (isinstance(value, float) and not isfinite(value)):
+                return f'"{key}" debe ser un número finito.'
+            if not check(value):
+                return f'"{key}" debe ser un número {description}.'
+
         return ""
 
     # Turn a content already validated with validateSchema into a dictionary.
@@ -55,45 +61,48 @@ class Persistence:
     def _isNumber(value):
         return isinstance(value, (int, float)) and not isinstance(value, bool)
 
-    # The six configuration parameters, in order, each one alone in its object.
+    # Shared value rules in the order specified by data/scenario_schema.txt.
+    @staticmethod
+    def _settingsRules():
+        return {
+            "config_towers": (lambda value: value > 1, "mayor que 1"),
+            "config_score_time": (lambda value: value > 0, "mayor que 0"),
+            "config_angle": (lambda value: 0 <= value <= 360, "entre 0 y 360"),
+            "config_helicopter_uses": (lambda value: value >= 0, "mayor o igual a 0"),
+            "config_evading_damage_time": (lambda value: value >= 0, "mayor o igual a 0"),
+            "config_bridges_reconstruction_time": (lambda value: value > 0, "mayor que 0"),
+        }
+
     @staticmethod
     def _validateParams(data):
-        # (key, check, rule shown in the error message)
-        expectedParams = [
-            ("config_towers", lambda value: value > 1, "mayor que 1"),
-            ("config_score_time", lambda value: value > 0, "mayor que 0"),
-            ("config_angle", lambda value: 0 <= value <= 360, "entre 0 y 360"),
-            ("config_helicopter_uses", lambda value: value >= 0, "mayor o igual a 0"),
-            ("config_evading_damage_time", lambda value: value >= 0, "mayor o igual a 0"),
-            ("config_bridges_reconstruction_time", lambda value: value > 0, "mayor que 0"),
-        ]
-        
+        expectedParams = Persistence._settingsRules()
         params = data.get("params")
         if not isinstance(params, list) or len(params) != len(expectedParams):
             return "\"params\" debe ser una lista con los 6 parámetros de configuración."
 
-        for position, (key, check, rule) in enumerate(expectedParams):
+        values = {}
+        for position, key in enumerate(expectedParams):
             param = params[position]
             if not isinstance(param, dict) or list(param.keys()) != [key]:
                 return "El parámetro " + str(position + 1) + " de \"params\" debe ser {\"" + key + "\": número}."
-            value = param[key]
-            if not Persistence._isNumber(value) or not check(value):
-                return "\"" + key + "\" debe ser un número " + rule + "."
-        return ""
+            values[key] = param[key]
 
-    # Exactly two graphs, one MAZE and one ELEVATED, each with valid vertexes.
+        return Persistence.validateSettings(values)
+
+    # MAZE is required; ELEVATED is optional. Each type may appear only once.
     @staticmethod
     def _validateGraphs(data):
         graphs = data.get("graphs")
-        if not isinstance(graphs, list) or len(graphs) != 2:
-            return "\"graphs\" debe tener exactamente dos grafos: MAZE y ELEVATED."
+        if not isinstance(graphs, list):
+            return "\"graphs\" debe ser una lista de grafos."
 
         graphTypes = []
         for graph in graphs:
-            if isinstance(graph, dict) and isinstance(graph.get("type"), str):
-                graphTypes.append(graph["type"])
-        if sorted(graphTypes) != ["ELEVATED", "MAZE"]:
-            return "\"graphs\" debe tener un grafo de \"type\" MAZE y uno ELEVATED."
+            if not isinstance(graph, dict) or graph.get("type") not in ("MAZE", "ELEVATED"):
+                return "Cada grafo debe ser de tipo MAZE o ELEVATED."
+            graphTypes.append(graph["type"])
+        if graphTypes.count("MAZE") != 1 or graphTypes.count("ELEVATED") > 1:
+            return "\"graphs\" debe tener un único MAZE y, opcionalmente, un único ELEVATED."
 
         for graph in graphs:
             errorMessage = Persistence._validateVertexes(graph)
@@ -131,9 +140,11 @@ class Persistence:
             labels.add(label)
 
             coordinates = vertex.get("coordinates")
-            if (not isinstance(coordinates, list) or len(coordinates) != 2
-                    or not all(Persistence._isNumber(value) and value > 0 for value in coordinates)):
+            if not isinstance(coordinates, list) or len(coordinates) != 2:
                 return graphType + ": las coordenadas de \"" + label + "\" deben ser dos números mayores que 0."
+            for value in coordinates:
+                if not Persistence._isNumber(value) or not value > 0:
+                    return graphType + ": las coordenadas de \"" + label + "\" deben ser dos números mayores que 0."
 
             vertexType = vertex.get("type")
             if not isinstance(vertexType, str):
@@ -156,24 +167,28 @@ class Persistence:
                 return graphType + ": debe haber exactamente un vértice de tipo \"" + vertexType + "\"."
         return ""
 
-    # Exactly two edge groups, one per graph_type, each with a flat list of valid edges.
+    # Each graph present in the scenario has exactly one corresponding edge group.
     @staticmethod
     def _validateEdges(data):
         edges = data.get("edges")
-        if not isinstance(edges, list) or len(edges) != 2:
-            return "\"edges\" debe tener exactamente dos objetos: MAZE y ELEVATED."
+        if not isinstance(edges, list):
+            return "\"edges\" debe ser una lista de grupos de aristas."
 
         graphTypes = []
         for edgeGroup in edges:
-            if isinstance(edgeGroup, dict) and isinstance(edgeGroup.get("graph_type"), str):
-                graphTypes.append(edgeGroup["graph_type"])
-        if sorted(graphTypes) != ["ELEVATED", "MAZE"]:
-            return "\"edges\" debe tener un objeto con \"graph_type\" MAZE y uno ELEVATED."
-
+            if not isinstance(edgeGroup, dict) or not isinstance(edgeGroup.get("graph_type"), str):
+                return "Cada grupo de aristas debe indicar su graph_type."
+            graphTypes.append(edgeGroup["graph_type"])
         # Labels of each graph; node1 and node2 must be one of them
         labelsByGraph = {}
         for graph in data["graphs"]:
-            labelsByGraph[graph["type"]] = [vertex["label"] for vertex in graph["vertexes"]]
+            labels = set()
+            for vertex in graph["vertexes"]:
+                labels.add(vertex["label"])
+            labelsByGraph[graph["type"]] = labels
+
+        if sorted(graphTypes) != sorted(labelsByGraph):
+            return "\"edges\" debe contener un grupo por cada grafo presente en \"graphs\"."
 
         for edgeGroup in edges:
             graphType = edgeGroup["graph_type"]

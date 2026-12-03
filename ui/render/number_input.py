@@ -53,9 +53,11 @@ class NumberInput:
     def handleInput(self, inputEvent):
         if inputEvent.type == pygame.MOUSEBUTTONDOWN and inputEvent.button == 1:
             self._active = self._rect.collidepoint(inputEvent.pos)
+            
         elif self._active and inputEvent.type == pygame.KEYDOWN:
             if inputEvent.key == pygame.K_BACKSPACE:
                 self._text = self._text[:-1]
+                
             elif self._isAllowed(inputEvent.unicode):
                 self._text += inputEvent.unicode
 
