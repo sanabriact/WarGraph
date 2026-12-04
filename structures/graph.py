@@ -1,5 +1,7 @@
 import heapq
 
+from structures.queue import Queue
+
 
 # Undirected weighted graph (MAZE or ELEVATED). Vertexes are kept by label and
 # each edge is shared by its two endpoints. Only available edges are used by the algorithms.
@@ -60,6 +62,29 @@ class Graph:
                 elif edge is not parentEdge:
                     return True
         return False
+
+    # True if every vertex can be reached from any other through available edges.
+    # Breadth-first search from one vertex: the graph is connected if it visits all of them.
+    # An empty graph is considered connected; the other rules (IN/OUT, BASE) reject it.
+    def isConnected(self):
+        if not self._vertexes:
+            return True
+
+        startLabel = next(iter(self._vertexes))
+        visited = {startLabel}
+        pending = Queue()
+        pending.enqueue(startLabel)
+
+        while not pending.isEmpty():
+            currentLabel = pending.dequeue()
+            for edge in self._vertexes[currentLabel].getEdges():
+                if edge.getAvailable():
+                    nextLabel = self._getOtherLabel(edge, currentLabel)
+                    if nextLabel not in visited:
+                        visited.add(nextLabel)
+                        pending.enqueue(nextLabel)
+
+        return len(visited) == len(self._vertexes)
 
     # Return the edges of a minimum spanning tree from startLabel,
     # or of a minimum spanning forest when no start label is given.

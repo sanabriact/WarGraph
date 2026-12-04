@@ -22,9 +22,13 @@ class Game:
         self._messageFont = pygame.font.SysFont(None, 28)   # error messages under the buttons
         self._settingsInputs = self._createSettingsInputs()   # Fields of the "settings" screen
 
-        mapArea = pygame.Rect(0, 0, dimensions[0] - 360, dimensions[1])
+        mapArea = pygame.Rect(0, 0, dimensions[0] - 280, dimensions[1])   # the side panel is 280 px wide
         self._mapRenderer = MapRenderer({}, mapArea.size, mapArea)
-        self._panelRenderer = PanelRenderer(self._font, self._messageFont)   # side panel of the "game" screen
+        self._smallFont = pygame.font.SysFont(None, 22)      # planning message, prices and shop buttons
+        self._panelRenderer = PanelRenderer(self._font, self._messageFont, self._smallFont)   # side panel and planning message
+        # Top of each card of the shop (panel of the "deploy" phase); its "Comprar" button goes on the right
+        self._shopRows = {"infantry": 110, "sniper": 162, "artillery": 214}
+        self._inventoryTop = 278           # inventory of the shop, under the cards
         self._dragStart = None
         self._edgeEndpoints = None
         dialog = self._edgeDialogRect()
@@ -101,6 +105,12 @@ class Game:
     def setMessageFont(self, messageFont):
         self._messageFont = messageFont
 
+    def getSmallFont(self):
+        return self._smallFont
+
+    def setSmallFont(self, smallFont):
+        self._smallFont = smallFont
+
     def getButtons(self):
         return self._buttons
 
@@ -118,6 +128,18 @@ class Game:
 
     def setMapRenderer(self, mapRenderer):
         self._mapRenderer = mapRenderer
+
+    def getShopRows(self):
+        return self._shopRows
+
+    def setShopRows(self, shopRows):
+        self._shopRows = shopRows
+
+    def getInventoryTop(self):
+        return self._inventoryTop
+
+    def setInventoryTop(self, inventoryTop):
+        self._inventoryTop = inventoryTop
 
     def getPanelRenderer(self):
         return self._panelRenderer
@@ -160,7 +182,8 @@ class Game:
         x = (self._dimensions[0] - width) // 2
         gap = 20                                          # space between two buttons on the same row
         leftX = (self._dimensions[0] - 2 * width - gap) // 2
-        panelX = self._dimensions[0] - 340
+        panelX = self._dimensions[0] - 264              # left edge of the content of the side panel
+        panelWidth = 248                                # width of the content of the side panel
         dialog = self._edgeDialogRect()
         return {
             "start": [
@@ -176,9 +199,13 @@ class Game:
                 Button("save", "Guardar", (leftX + width + gap, 560, width, height)),
             ],
             "game": [
-                Button("editMaze", "Crear laberinto (Gm)", (panelX, 130, width, height)),
-                Button("editElevated", "Editar elevado (Ge)", (panelX, 210, width, height)),
-                Button("finishMap", "Finalizar creación", (panelX, 290, width, height)),
+                Button("editMaze", "Crear laberinto (Gm)", (panelX, 130, panelWidth, 44)),
+                Button("editElevated", "Editar elevado (Ge)", (panelX, 186, panelWidth, 44)),
+                Button("finishMap", "Finalizar creación", (panelX, 242, panelWidth, 44)),
+                # Shop of the "deploy" phase: one button at the right of each card of shopRows
+                Button("buyInfantry", "Comprar", (panelX + panelWidth - 88, self._shopRows["infantry"] + 8, 80, 30)),
+                Button("buySniper", "Comprar", (panelX + panelWidth - 88, self._shopRows["sniper"] + 8, 80, 30)),
+                Button("buyArtillery", "Comprar", (panelX + panelWidth - 88, self._shopRows["artillery"] + 8, 80, 30)),
             ],
             "edge": [
                 Button("back", "Cancelar", (dialog.centerx - 170, dialog.bottom - 62, 160, 44)),
@@ -240,16 +267,23 @@ class Game:
                     self._onButtonClicked(button.id)
                     break
 
+    # Buttons of screenName that can be seen and clicked now. On the "game" screen it depends
+    # on the phase: the editor buttons while the map is built, the shop buttons in "deploy".
     def _visibleButtons(self, screenName):
         buttons = self._buttons[screenName]
         if screenName != "game":
             return buttons
-        if self._orchestrator.getEditMode() == "finished":
-            return []
+
+        editorButtons = ("editMaze", "editElevated", "finishMap")
+        shopButtons = ("buyInfantry", "buySniper", "buyArtillery")
+        phase = self._orchestrator.getPhase()
 
         visible = []
         for button in buttons:
-            if button.id != "editMaze" or self._orchestrator.canEdit("MAZE"):
+            if phase == "edit" and button.id in editorButtons:
+                if button.id != "editMaze" or self._orchestrator.canEdit("MAZE"):
+                    visible.append(button)
+            elif phase == "deploy" and button.id in shopButtons:
                 visible.append(button)
         return visible
 
@@ -348,6 +382,12 @@ class Game:
                 self._orchestrator.selectLayer("MAZE")
             elif buttonId == "editElevated":
                 self._orchestrator.selectLayer("ELEVATED")
+            elif buttonId == "buyInfantry":
+                self._orchestrator.buySoldier("infantry")
+            elif buttonId == "buySniper":
+                self._orchestrator.buySoldier("sniper")
+            elif buttonId == "buyArtillery":
+                self._orchestrator.buySoldier("artillery")
 
         elif self._currentScreen == "edge":
             if buttonId == "saveEdge":
@@ -450,10 +490,15 @@ class Game:
         if self._currentScreen == "game":
             errorMessage = self._orchestrator.getErrorMessage()
 
+        # After the editor: the planning result as a small message over the map and the shop on the right
         if self._orchestrator.getPhase() == "edit":
             self._panelRenderer.drawEditor(self._screen, panel, self._orchestrator.getEditMode(), errorMessage)
         else:
-            self._panelRenderer.drawPlanning(self._screen, panel, self._orchestrator.getTowerPlanner(), errorMessage)
+            self._panelRenderer.drawPlanning(self._screen, area, self._orchestrator.getTowerPlanner())
+            self._panelRenderer.drawShop(
+                self._screen, panel, self._orchestrator.getResourceManager(),
+                shopRows=self._shopRows, inventoryTop=self._inventoryTop, errorMessage=errorMessage,
+            )
 
     def _drawTitle(self, text):
         surface = self._titleFont.render(text, True, (230, 230, 230))
@@ -475,8 +520,15 @@ class Game:
             
         pygame.draw.rect(self._screen, color, button.rect, border_radius=8)
         pygame.draw.rect(self._screen, (200, 200, 200), button.rect, width=2, border_radius=8)
-        
-        label = self._font.render(button.name, True, (240, 240, 240))
+
+        # The text follows the height of the button: menu buttons (60 px), panel buttons (44 px), shop buttons (30 px)
+        font = self._font
+        if button.rect.height < 36:
+            font = self._smallFont
+        elif button.rect.height < 50:
+            font = self._messageFont
+
+        label = font.render(button.name, True, (240, 240, 240))
         self._screen.blit(label, label.get_rect(center=button.rect.center))
 
     def _drawNumberInput(self, numberInput):

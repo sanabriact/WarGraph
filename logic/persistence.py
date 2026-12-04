@@ -1,6 +1,10 @@
 import json
 from math import isfinite
 
+from structures.edge import Edge
+from structures.graph import Graph
+from structures.vertex import Vertex
+
 # Reads scenario JSON files and checks that they follow data/scenario_schema.txt.
 # Every method is static: Persistence keeps no state. It is used by the
 # "Cargar desde JSON" flow (GameController), the "Generar con IA" flow (AIOrchestrator)
@@ -225,7 +229,24 @@ class Persistence:
                 # The entry and the exit of the maze cannot be joined directly
                 if graphType == "MAZE" and {edge["node1"], edge["node2"]} == {entryLabel, exitLabel}:
                     return "MAZE: no puede haber una arista directa entre la entrada (IN) y la salida (OUT)."
+
+            # Every graph must be connected: from any vertex all the others can be reached
+            if not Persistence._isConnected(labelsByGraph[graphType], edgesList):
+                return graphType + ": el grafo debe ser conexo; desde cualquier vértice se debe poder llegar a todos los demás."
         return ""
+
+    # Build a Graph with only the labels and the edges of the scenario and check it is connected.
+    # The weights do not matter here, so the edges are created without them.
+    @staticmethod
+    def _isConnected(labels, edgesList):
+        graph = Graph("check")
+        for label in labels:
+            graph.insertVertex(Vertex(id=0, label=label, coordinates=[0, 0], type="NORMAL"))
+
+        for edge in edgesList:
+            graph.insertEdge(Edge(labels=(edge["node1"], edge["node2"]), resistance=None, times={}, length=0))
+
+        return graph.isConnected()
 
     # One edge: both nodes are labels of its graph. The graph is undirected.
     # MAZE corridor: length and velocity greater than 0, without resistance or times.

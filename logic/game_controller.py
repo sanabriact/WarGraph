@@ -1,8 +1,12 @@
 from math import dist, isfinite
 
 from logic.persistence import Persistence
+from logic.resource_manager import ResourceManager
 from logic.settings import Settings
 from logic.tower_planner import TowerPlanner
+from models.soldier.artilery import Artillery
+from models.soldier.infantry import Infantry
+from models.soldier.sniper import Sniper
 from models.tower.tower import Tower
 from structures.edge import Edge
 from structures.graph import Graph
@@ -225,6 +229,7 @@ class GameController:
         self._phase = "edit"
         self._towerPlanner = None
         self._towers = []
+        self._resourceManager = None
         self._graph = {"MAZE": Graph("MAZE"), "ELEVATED": Graph("ELEVATED")}
 
         if self._scenario is None:
@@ -423,23 +428,21 @@ class GameController:
             return False
 
         roles = []
-        entryLabel = ""
-        exitLabel = ""
         for node in self._graph["MAZE"].getVertexes().values():
             roles.append(node.getType())
-            if node.getType() == "IN":
-                entryLabel = node.getLabel()
-            elif node.getType() == "OUT":
-                exitLabel = node.getLabel()
 
         if roles.count("IN") != 1 or roles.count("OUT") != 1:
             self._errorMessage = "Marca un nodo IN y otro OUT en el laberinto antes de finalizar."
             return False
 
-        # Statement, section 3: a path between the entry and the exit must exist at the start
-        _, path = self._graph["MAZE"].dijkstra(entryLabel, exitLabel, weightKey="length")
-        if not path:
-            self._errorMessage = "No hay un camino entre la entrada (IN) y la salida (OUT) del laberinto."
+        # Both graphs must be connected before buying soldiers. A connected maze also
+        # guarantees the path between the entry and the exit (statement, section 3).
+        if not self._graph["MAZE"].isConnected():
+            self._errorMessage = "El laberinto (Gm) debe ser conexo: desde cualquier nodo se debe poder llegar a todos los demás."
+            return False
+
+        if not self._graph["ELEVATED"].isConnected():
+            self._errorMessage = "El grafo elevado (Ge) debe ser conexo: desde cualquier nodo se debe poder llegar a todos los demás."
             return False
 
         planner = TowerPlanner(
@@ -455,6 +458,7 @@ class GameController:
 
         self._towerPlanner = planner
         self._towers = self._buildTowers()
+        self._resourceManager = ResourceManager(self._settings.getBudget(), self._buildCosts())
         self._editMode = "finished"
         self._phase = "deploy"
         self._errorMessage = ""
@@ -469,3 +473,56 @@ class GameController:
             vertex.setType("TOWER")
             towers.append(Tower(label, vertex.getHeight(), vertex.getWatchRadius()))
         return towers
+
+    # Soldier class of each kind the player can buy. A new kind only needs a new entry.
+    def _soldierClasses(self):
+        return {"infantry": Infantry, "sniper": Sniper, "artillery": Artillery}
+
+    # Price of each soldier kind (taken from its class) and of one helicopter flight.
+    def _buildCosts(self):
+        costs = {}
+        for kind, soldierClass in self._soldierClasses().items():
+            costs[kind] = soldierClass(coordinates=[0, 0]).getCost()
+
+        costs["helicopterFlight"] = self._settings.getHelicopterCost()
+        return costs
+
+    # Places still free in the towers, counting occupants, reservations and the soldiers
+    # already bought that wait in the inventory (every one of them must reach a tower).
+    def _freeTowerSlots(self):
+        freeSlots = 0
+        for tower in self._towers:
+            freeSlots += tower.getCapacity() - len(tower.getSoldiers()) - tower.getReservationQueue().size()
+
+        return freeSlots - len(self._resourceManager.getInventory())
+
+    # --------- Commands called by the UI in the "deploy" phase ----------
+    # Buy a soldier of kind ("infantry", "sniper" or "artillery"); it appears at the base.
+    # Return True, or False with errorMessage and nothing changed.
+    def buySoldier(self, kind):
+        if self._phase != "deploy" or self._resourceManager is None:
+            return False
+
+        soldierClasses = self._soldierClasses()
+        if kind not in soldierClasses:
+            self._errorMessage = "Tipo de soldado desconocido."
+            return False
+
+        if not self._towers:
+            self._errorMessage = "No hay torres: no se pueden comprar soldados."
+            return False
+
+        if self._freeTowerSlots() <= 0:
+            self._errorMessage = "Las torres no tienen cupo para más soldados (3 por torre)."
+            return False
+
+        baseLabel = self._towerPlanner.getBaseLabel()
+        baseCoordinates = self._graph["ELEVATED"].getVertexes()[baseLabel].getCoordinates()
+        soldier = soldierClasses[kind](coordinates=list(baseCoordinates))
+
+        if not self._resourceManager.purchase(soldier):
+            self._errorMessage = self._resourceManager.getErrorMessage()
+            return False
+
+        self._errorMessage = ""
+        return True

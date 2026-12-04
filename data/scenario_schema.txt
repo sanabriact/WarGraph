@@ -78,6 +78,8 @@ Rules:
 - MAZE: there must be no edge directly connecting the "IN" vertex and the "OUT" vertex.
   The path from the entry to the exit always goes through at least one "NORMAL" vertex.
 - Graphs are undirected: the order of "node1" and "node2" in an edge does not matter.
+- Every graph (MAZE and ELEVATED) is connected: from any vertex every other vertex of the
+  same graph can be reached through its edges. No vertex or group of vertexes is isolated.
 - ELEVATED: exactly one vertex of type "BASE" and every other vertex starts as "NORMAL".
   "TOWER" and "CANDIDATE" are not generated: they appear later during the game.
 - "node1" and "node2" are the "label" of vertexes of the same graph ("graph_type").
