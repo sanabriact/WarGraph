@@ -30,6 +30,7 @@ class GameController:
         self._towerPlanner = None                # result of the tower planning (logic.tower_planner.TowerPlanner)
         self._deploymentManager = None            # ground trips and bridge events during deployment
         self._errorMessage = ""                  # why the last scenario or settings failed, "" if they did not
+        self._matchStartTime = None               # logical clock time when the match starts
         # Configurable values of the game, starting with the default ones
         self._settings = Settings(
             dimensions=[1280, 720], k=5, do=60, theta=90, hn=3, alpha=10, tp=30,
@@ -121,6 +122,17 @@ class GameController:
 
     def setSettings(self, settings):
         self._settings = settings
+
+    def getMatchStartTime(self):
+        return self._matchStartTime
+
+    def setMatchStartTime(self, matchStartTime):
+        self._matchStartTime = matchStartTime
+
+    def getElapsedMatchTime(self):
+        if self._matchStartTime is None:
+            return 0
+        return self._clock.getCurrentTime() - self._matchStartTime
 
     # Turn real time into fixed logical ticks and process the due simulation events.
     def update(self, realDelta):
@@ -238,6 +250,7 @@ class GameController:
     def _prepareMap(self):
         self._editMode = "select"
         self._phase = "edit"
+        self._matchStartTime = None
         self._towerPlanner = None
         self._deploymentManager = None
         self._towers = []
@@ -565,6 +578,40 @@ class GameController:
         result = self._deploymentManager.orderTransport(inventoryIndexes, towerLabel, transport)
         self._errorMessage = self._deploymentManager.getErrorMessage()
         return result
+
+    # Begin the match only after every purchased soldier has reached a tower.
+    def startMatch(self):
+        if self._phase != "deploy":
+            self._errorMessage = "La partida solo se puede iniciar durante el despliegue."
+            return False
+
+        if self._resourceManager.getInventory():
+            self._errorMessage = "Todavía hay soldados en el inventario: envíalos a una torre."
+            return False
+
+        if self._deploymentManager.hasSoldiersTravelling():
+            self._errorMessage = "Espera a que todos los soldados lleguen a sus torres."
+            return False
+
+        soldiersInTowers = 0
+        for tower in self._towers:
+            soldiersInTowers += len(tower.getSoldiers())
+        if soldiersInTowers == 0:
+            self._errorMessage = "Despliega al menos un soldado antes de iniciar."
+            return False
+
+        self._phase = "playing"
+        self._matchStartTime = self._clock.getCurrentTime()
+        self._errorMessage = ""
+        return True
+
+    # A tower is full when occupants and reserved places reach its capacity.
+    def isTowerFull(self, towerLabel):
+        for tower in self._towers:
+            if tower.getVertexLabel() == towerLabel:
+                occupied = len(tower.getSoldiers()) + tower.getReservationQueue().size()
+                return occupied >= tower.getCapacity()
+        return False
 
     def getTravellers(self):
         if self._deploymentManager is None:

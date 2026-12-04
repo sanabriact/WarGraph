@@ -268,6 +268,47 @@ class PanelRenderer:
         if errorMessage:
             self._drawText(screen, panel, errorMessage, max(y + 6, 640), (255, 152, 143), self._smallFont)
 
+    # Draw tower status and each soldier's effective range during the match.
+    def drawMatch(self, screen, panel, elapsedTime, towers, errorMessage):
+        screen.fill((30, 28, 42), panel)
+        x = panel.left + 16
+        screen.blit(self._titleFont.render("Partida", True, (248, 237, 208)), (x, 20))
+
+        minutes = int(elapsedTime // 60)
+        seconds = int(elapsedTime % 60)
+        timeText = str(minutes).zfill(2) + ":" + str(seconds).zfill(2)
+        screen.blit(self._textFont.render("Tiempo: " + timeText, True, (246, 198, 98)), (x, 66))
+
+        oldClip = screen.get_clip()
+        screen.set_clip(panel)
+        y = 108
+        for tower in towers:
+            soldiers = tower.getSoldiers()
+            cardHeight = 38 + len(soldiers) * 22
+            card = pygame.Rect(x, y, panel.width - 32, cardHeight)
+            pygame.draw.rect(screen, (42, 39, 58), card, border_radius=8)
+            label = tower.getVertexLabel()
+            title = label + "  ·  z = " + format(tower.getHeight(), "g") + " m"
+            screen.blit(self._smallFont.render(title, True, (248, 237, 208)), (card.left + 8, card.top + 4))
+
+            for index in range(len(soldiers)):
+                soldier = soldiers[index]
+                rowY = card.top + 24 + index * 22
+                screen.blit(self._smallIcons[soldier.getKind()], (card.left + 8, rowY))
+                kindName = self._kindNames[soldier.getKind()]
+                text = kindName + "  ·  Ref: "
+                effectiveRange = soldier.getEffectiveRange()
+                if effectiveRange is None:
+                    text += "sin calcular"
+                else:
+                    text += format(effectiveRange, ".1f") + " m"
+                screen.blit(self._smallFont.render(text, True, (190, 210, 200)), (card.left + 36, rowY + 2))
+            y += cardHeight + 8
+
+        screen.set_clip(oldClip)
+        if errorMessage:
+            self._drawText(screen, panel, errorMessage, 640, (255, 152, 143), self._smallFont)
+
     # Draw message wrapped to the width of the panel; return the y under the last line.
     def _drawText(self, screen, panel, message, y, color=(224, 221, 215), font=None):
         if font is None:

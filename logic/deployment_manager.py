@@ -268,6 +268,13 @@ class DeploymentManager:
                 return True
         return False
 
+    # True while a trip that still carries soldiers has not arrived.
+    def hasSoldiersTravelling(self):
+        for trip in self._trips:
+            if trip.getState() != "arrived" and trip.getSoldiers():
+                return True
+        return False
+
     # Fly in a straight line from the current vertex of trip to targetLabel, starting at startTime.
     def _startFlightLeg(self, trip, targetLabel, startTime):
         vertexes = self._elevatedGraph.getVertexes()
@@ -465,7 +472,12 @@ class DeploymentManager:
         coordinates = self._elevatedGraph.getVertexes()[towerLabel].getCoordinates()
         for soldier in soldiers:
             soldier.setCoordinates(list(coordinates))
+            soldier.setEffectiveRange(self._effectiveRange(soldier, tower))
             tower.getSoldiers().append(soldier)
+
+    # Ref follows the agreed rule: Ref = Rbase * (1 + beta * z).
+    def _effectiveRange(self, soldier, tower):
+        return soldier.getRange() * (1 + self._settings.getBeta() * tower.getHeight())
 
     def _findTower(self, label):
         for tower in self._towers:

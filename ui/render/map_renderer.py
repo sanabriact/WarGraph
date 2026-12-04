@@ -174,6 +174,24 @@ class MapRenderer:
         if layer == "ELEVATED":
             for label, node in nodes.items():
                 self._drawWatchRadius(screen, positions[label], node, scale)
+            for tower in towers:
+                towerLabel = tower.getVertexLabel()
+                if towerLabel in positions and tower.getSoldiers():
+                    greatestRange = None
+                    for soldier in tower.getSoldiers():
+                        effectiveRange = soldier.getEffectiveRange()
+                        if effectiveRange is not None:
+                            if greatestRange is None or effectiveRange > greatestRange:
+                                greatestRange = effectiveRange
+                    if greatestRange is not None:
+                        radius = round(greatestRange * scale)
+                        if radius > 0:
+                            dotCount = max(12, min(240, int(2 * math.pi * radius / 7)))
+                            for dotIndex in range(dotCount):
+                                angle = 2 * math.pi * dotIndex / dotCount
+                                dotX = round(positions[towerLabel][0] + math.cos(angle) * radius)
+                                dotY = round(positions[towerLabel][1] + math.sin(angle) * radius)
+                                pygame.draw.circle(screen, (98, 194, 161), (dotX, dotY), 2)
 
         drawn = set()
         pending = list(nodes.values())
@@ -199,7 +217,10 @@ class MapRenderer:
                     if tower.getVertexLabel() == label:
                         occupied = len(tower.getSoldiers()) + tower.getReservationQueue().size()
                         occupancy = str(occupied) + "/" + str(tower.getCapacity())
-                        text = self._parts["font"].render(occupancy, True, (252, 244, 220), (49, 44, 42))
+                        occupancyColor = (252, 244, 220)
+                        if occupied >= tower.getCapacity():
+                            occupancyColor = (255, 132, 126)
+                        text = self._parts["font"].render(occupancy, True, occupancyColor, (49, 44, 42))
                         textRect = text.get_rect(midleft=(positions[label][0] + 10, positions[label][1] - 9))
                         screen.blit(text, textRect)
                         break

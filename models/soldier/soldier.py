@@ -9,6 +9,7 @@ class Soldier:
         self._frequency = frequency      # attacks per second
         self._range = range              # base range (Rbase)
         self._coordinates = coordinates  # [x, y]
+        self._effectiveRange = None      # Ref, assigned when the soldier occupies a tower
 
     def getKind(self):
         return self._kind
@@ -39,6 +40,12 @@ class Soldier:
 
     def setRange(self, range):
         self._range = range
+
+    def getEffectiveRange(self):
+        return self._effectiveRange
+
+    def setEffectiveRange(self, effectiveRange):
+        self._effectiveRange = effectiveRange
 
     def getCoordinates(self):
         return self._coordinates

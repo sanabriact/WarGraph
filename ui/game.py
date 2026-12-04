@@ -31,6 +31,7 @@ class Game:
         self._inventoryTop = 278           # inventory of the shop, under the cards
         self._orderButtonsY = 430          # row of the "A pie" and "Moto" buttons; "Helicóptero" goes 52 px below
         self._helicopterInfoY = 534        # status line of the helicopter, under its button
+        self._startMatchButtonY = 580      # start button below the helicopter status
         self._selectedSoldiers = []
         self._selectedTower = None
         self._dragStart = None
@@ -237,6 +238,7 @@ class Game:
                 Button("orderFeet", "A pie", (panelX, self._orderButtonsY, 120, 44)),
                 Button("orderMotorcycle", "Moto", (panelX + 128, self._orderButtonsY, 120, 44)),
                 Button("orderHelicopter", "Helicóptero", (panelX, self._orderButtonsY + 52, panelWidth, 44)),
+                Button("startMatch", "Iniciar partida", (panelX, self._startMatchButtonY, panelWidth, 44)),
             ],
             "edge": [
                 Button("back", "Cancelar", (dialog.centerx - 170, dialog.bottom - 62, 160, 44)),
@@ -322,9 +324,14 @@ class Game:
                 visible.append(button)
             elif phase == "deploy" and button.id in orderButtons:
                 visible.append(button)
+            elif phase == "deploy" and button.id == "startMatch":
+                visible.append(button)
         return visible
 
     def _handleMapInput(self, event):
+        if self._orchestrator.getPhase() == "playing":
+            return
+
         if self._orchestrator.getPhase() == "deploy":
             self._handleDeployInput(event)
             return
@@ -387,7 +394,12 @@ class Game:
             if towerLabel is not None:
                 vertex = elevatedGraph.getVertexes()[towerLabel]
                 if vertex.getType() == "TOWER":
-                    self._selectedTower = towerLabel
+                    if self._orchestrator.isTowerFull(towerLabel):
+                        self._selectedTower = None
+                        self._orchestrator.setErrorMessage("La torre " + towerLabel + " está llena.")
+                    else:
+                        self._selectedTower = towerLabel
+                        self._orchestrator.setErrorMessage("")
             return
 
         panel = pygame.Rect(mapArea.right, 0, self._dimensions[0] - mapArea.right, mapArea.height)
@@ -472,6 +484,10 @@ class Game:
             elif buttonId == "orderHelicopter":
                 if self._orchestrator.orderTransport(
                         self._selectedSoldiers, self._selectedTower, "helicopter"):
+                    self._selectedSoldiers = []
+                    self._selectedTower = None
+            elif buttonId == "startMatch":
+                if self._orchestrator.startMatch():
                     self._selectedSoldiers = []
                     self._selectedTower = None
 
@@ -592,6 +608,14 @@ class Game:
         # After the editor: the planning result as a small message over the map and the shop on the right
         if self._orchestrator.getPhase() == "edit":
             self._panelRenderer.drawEditor(self._screen, panel, self._orchestrator.getEditMode(), errorMessage)
+        elif self._orchestrator.getPhase() == "playing":
+            self._panelRenderer.drawMatch(
+                self._screen,
+                panel,
+                self._orchestrator.getElapsedMatchTime(),
+                self._orchestrator.getTowers(),
+                errorMessage,
+            )
         else:
             self._panelRenderer.drawPlanning(self._screen, area, self._orchestrator.getTowerPlanner())
             self._panelRenderer.drawShop(
