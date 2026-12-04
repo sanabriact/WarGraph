@@ -227,6 +227,13 @@ class MapRenderer:
             if selectedTower == label and layer == "ELEVATED":
                 pygame.draw.circle(screen, (246, 198, 98), positions[label], 15, width=3)
 
+    def drawConvoy(self, screen, coordinates, scale):
+        x, y = self.toScreen(coordinates, scale)
+        color = (255, 179, 104)
+        pygame.draw.circle(screen, color, (x, y), 12, width=3)
+        label = self._parts["font"].render("Convoy", True, color, (49, 39, 31))
+        screen.blit(label, label.get_rect(midtop=(x, y + 13)))
+
     def drawTravellers(self, screen, travellers, scale, icons):
         for index in range(len(travellers)):
             traveller = travellers[index]

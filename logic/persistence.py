@@ -36,6 +36,19 @@ class Persistence:
             errorMessage = validator(data)
             if errorMessage:
                 return errorMessage
+        if "convoy" in data:
+            return Persistence.validateConvoy(data["convoy"])
+        return ""
+
+    @staticmethod
+    def validateConvoy(counts):
+        if not isinstance(counts, dict) or counts.keys() != {"tanks", "trucks", "robots"}:
+            return 'El convoy debe incluir las cantidades "tanks", "trucks" y "robots".'
+        for count in counts.values():
+            if type(count) is not int or count < 0:
+                return "Las cantidades del convoy deben ser enteros mayores o iguales a cero."
+        if not any(counts.values()):
+            return "El convoy debe tener al menos una máquina."
         return ""
 
     # Return "" if the values typed on the settings screen are valid, otherwise the error message.

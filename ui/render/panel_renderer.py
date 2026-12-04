@@ -235,7 +235,7 @@ class PanelRenderer:
             self._drawText(screen, panel, errorMessage, max(y + 6, 640), (255, 152, 143), self._smallFont)
 
     # Draw tower status and each soldier's effective range during the match.
-    def drawMatch(self, screen, panel, elapsedTime, towers, errorMessage):
+    def drawMatch(self, screen, panel, elapsedTime, towers, errorMessage, convoyCounts=None):
         screen.fill((30, 28, 42), panel)
         x = panel.left + 16
         screen.blit(self._titleFont.render("Partida", True, (248, 237, 208)), (x, 20))
@@ -248,6 +248,10 @@ class PanelRenderer:
         oldClip = screen.get_clip()
         screen.set_clip(panel)
         y = 108
+        if convoyCounts is not None:
+            convoyText = (f"Convoy · Tanques: {convoyCounts['tanks']} · Camiones: {convoyCounts['trucks']}"
+                          f" · Robots: {convoyCounts['robots']}")
+            y = self._drawText(screen, panel, convoyText, 100, font=self._smallFont) + 12
         for tower in towers:
             soldiers = tower.getSoldiers()
             cardHeight = 38 + len(soldiers) * 22

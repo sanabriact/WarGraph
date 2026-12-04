@@ -5,7 +5,7 @@ from logic.ai_orchestrator import AIOrchestrator
 from ui.game import Game
 
 from dotenv import dotenv_values
-from groq import Groq
+from groq import AsyncGroq
 
 # Manager for events
 eventManager = EventManager()
@@ -24,7 +24,7 @@ model = config.get("GROQ_MODEL")
 if not api_key or not model:
     raise RuntimeError("GROQ_API_KEY or GROQ_MODEL in .env file are missing.")
 
-client = Groq(api_key=api_key)
+client = AsyncGroq(api_key=api_key)
 ai_orchestrator = AIOrchestrator(client, model)
 
 # Initialize orchestrator

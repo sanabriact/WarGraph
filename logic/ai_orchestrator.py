@@ -1,3 +1,4 @@
+import json
 import random
 from logic.persistence import Persistence
 
@@ -49,7 +50,7 @@ class AIOrchestrator:
         self._errorMessage = errorMessage
 
     # Principal flow
-    def generateScenario(self):
+    async def generateScenario(self):
         self._response = None
         self._errorMessage = ""
 
@@ -65,7 +66,7 @@ class AIOrchestrator:
 
         # Model call
         try:
-            self._response = self.callModel(prompt)
+            self._response = await self.callModel(prompt, timeout=self._client.timeout)
         except Exception as error:
             self._errorMessage = "Model call failed: " + str(error)
             return False
@@ -135,25 +136,67 @@ class AIOrchestrator:
             "They never have \"resistance\" or \"times\".\n"
             "   - ELEVATED edges are bridges: \"times\" has exactly two objects in this order: {\"feet\": number} and "
             "{\"motorcycle\": number}, and \"resistance\" and \"length\" are numbers greater than 0.\n"
-            "5. Answer only with the JSON object: no comments, no \"...\", no markdown and no extra text."
+            "5. Omit the optional convoy field. Its composition is requested separately at match start.\n"
+            "6. Answer only with the JSON object: no comments, no \"...\", no markdown and no extra text."
         )
 
+    def buildConvoyPrompt(self, deployedSoldiers):
+        return (
+            "Choose a varied convoy for a WarGraph match with "
+            + str(deployedSoldiers) + " defenders already in towers. "
+            'Return only a JSON object of the form {"convoy":{"tanks":2,"trucks":1,"robots":3}}. '
+            "Choose your own counts. Each must be a non-negative integer. "
+            "Use 1 to 256 machines in total and keep the formation appropriate for the defenders."
+        )
+
+    async def generateConvoy(self, deployedSoldiers):
+        prompt = self.buildConvoyPrompt(deployedSoldiers)
+        
+        try:
+            content = await self.callModel(prompt, timeout=None)
+        except Exception:
+            raise ValueError("No se pudo obtener el convoy de Groq.") from None
+
+        try:
+            data = json.loads(content)
+            if not isinstance(data, dict) or data.keys() != {"convoy"}:
+                raise ValueError
+        except (TypeError, ValueError, RecursionError):
+            raise ValueError("Groq devolvió una composición de convoy inválida.") from None
+
+        counts = data["convoy"]
+        errorMessage = Persistence.validateConvoy(counts)
+        
+        if errorMessage:
+            raise ValueError(errorMessage)
+        
+        if sum(counts.values()) > 256:
+            raise ValueError("Groq devolvió más de 256 máquinas en una formación generada.")
+        
+        return counts
+
     # Call the model with the AI role.
-    def callModel(self, prompt):
-        completion = self._client.chat.completions.create(
+    async def callModel(self, prompt, timeout):
+        completion = await self._client.chat.completions.create(
             model=self._model,
-            messages=[
-                {
-                    "role": "system",
-                    "content": "You generate game scenarios. Answer only with a single "
-                               "valid JSON object that follows the schema given by the "
-                               "user, with no extra text and no markdown.",
-                },
-                {"role": "user", "content": prompt},
-            ],
+            messages=self._messages(prompt),
             response_format={"type": "json_object"},
+            timeout=timeout,
         )
         return completion.choices[0].message.content
+
+    async def close(self):
+        await self._client.close()
+
+    def _messages(self, prompt):
+        return [
+            {
+                "role": "system",
+                "content": "You generate game scenarios. Answer only with a single valid JSON object "
+                           "that follows the schema given by the user, with no extra text and no markdown.",
+            },
+            {"role": "user", "content": prompt},
+        ]
 
     # Call Persistence to check the JSON schema of the answer.
     def verifySchema(self, content):

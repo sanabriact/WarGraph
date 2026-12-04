@@ -1,3 +1,4 @@
+import asyncio
 import pygame
 from functools import partial
 from ui.render.button import Button
@@ -218,6 +219,7 @@ class Game:
             "start": [
                 Button("newGame", "Nueva Partida", (x, 330, width, height)),
             ],
+            "loading": [],
             "newGame": [
                 Button("generateWithAI", "Generar con IA", (x, 250, width, height)),
                 Button("loadFromJson", "Cargar desde JSON", (x, 330, width, height)),
@@ -267,17 +269,26 @@ class Game:
         ]
 
     def run(self):
+        asyncio.run(self._runFrames())
+
+    async def _runFrames(self):
         # Main loop: runs until the user closes the window.
         self._running = True
-        while self._running:
-            realDelta = self._frameClock.tick(
-                self._fps) / 1000.0   # Seconds since last frame
-            self._handleInput()
-            self._orchestrator.update(realDelta)
-            self._draw()
-        pygame.quit()
+        try:
+            while self._running:
+                realDelta = self._frameClock.tick(
+                    self._fps) / 1000.0   # Seconds since last frame
+                await self._handleInput()
+                self._orchestrator.update(realDelta)
+                if self._currentScreen == "loading" and self._orchestrator.getPhase() != "loading":
+                    self._currentScreen = "game"
+                self._draw()
+                await asyncio.sleep(0)
+        finally:
+            pygame.quit()
+            await self._orchestrator.close()
 
-    def _handleInput(self):
+    async def _handleInput(self):
         # Read pygame user events. 
         for inputEvent in pygame.event.get():
             if inputEvent.type == pygame.QUIT:
@@ -300,7 +311,7 @@ class Game:
             if processButtons:
                 for button in self._visibleButtons(self._currentScreen):
                     if button.wasClicked(inputEvent):
-                        self._onButtonClicked(button.id)
+                        await self._onButtonClicked(button.id)
                         break
 
     # Buttons of screenName that can be seen and clicked now. On the "game" screen it depends
@@ -426,7 +437,7 @@ class Game:
         self._orchestrator.setErrorMessage("")
         self._currentScreen = "edge"
 
-    def _onButtonClicked(self, buttonId):
+    async def _onButtonClicked(self, buttonId):
         # Decide what to do with a click depending on the current screen.
         if self._currentScreen == "start":
             if buttonId == "newGame":
@@ -434,7 +445,8 @@ class Game:
                 
         elif self._currentScreen == "newGame":
             if buttonId == "generateWithAI":
-                self._showScenarioResult(self._orchestrator.createWithAI())
+                isValid = await self._orchestrator.createWithAI()
+                self._showScenarioResult(isValid)
             elif buttonId == "loadFromJson":
                 # 1. File selection: the explorer opens and the user picks the JSON file
                 path = self._fileSelector.selectFile()
@@ -488,6 +500,7 @@ class Game:
                     self._selectedTower = None
             elif buttonId == "startMatch":
                 if self._orchestrator.startMatch():
+                    self._currentScreen = "loading"
                     self._selectedSoldiers = []
                     self._selectedTower = None
 
@@ -527,6 +540,8 @@ class Game:
 
         if self._currentScreen == "start":
             self._drawTitle("WarGraph")
+        elif self._currentScreen == "loading":
+            self._drawLoading()
         elif self._currentScreen == "newGame":
             self._drawTitle("Nueva Partida")
             errorMessage = self._orchestrator.getErrorMessage()
@@ -552,6 +567,19 @@ class Game:
             self._drawButton(button)
         
         pygame.display.flip()
+
+    def _drawLoading(self):
+        self._screen.fill((30, 28, 42))
+        centerX, centerY = self._screen.get_rect().center
+        title = self._font.render("Cargando convoy", True, (248, 237, 208))
+        self._screen.blit(title, title.get_rect(center=(centerX, centerY - 24)))
+
+        activeDot = (pygame.time.get_ticks() // 180) % 3
+        for index in range(3):
+            color = (111, 104, 98)
+            if index == activeDot:
+                color = (246, 198, 98)
+            pygame.draw.circle(self._screen, color, (centerX + (index - 1) * 22, centerY + 18), 6)
 
     def _drawEdgeDialog(self):
         dialog = self._edgeDialogRect()
@@ -591,6 +619,9 @@ class Game:
             scale,
             self._panelRenderer.getSmallIcons(),
         )
+        convoy = self._orchestrator.getConvoy()
+        if convoy is not None:
+            renderer.drawConvoy(self._screen, convoy.getCurrentVertex().getCoordinates(), scale)
         if self._dragStart is not None and self._dragStart[1] is not None:
             graph = self._orchestrator.getGraph()[self._orchestrator.getEditMode()]
             node = graph.getVertexes()[self._dragStart[1]]
@@ -615,6 +646,7 @@ class Game:
                 self._orchestrator.getElapsedMatchTime(),
                 self._orchestrator.getTowers(),
                 errorMessage,
+                convoyCounts=self._orchestrator.getConvoyCounts(),
             )
         else:
             self._panelRenderer.drawPlanning(self._screen, area, self._orchestrator.getTowerPlanner())

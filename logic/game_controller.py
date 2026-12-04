@@ -1,3 +1,4 @@
+import asyncio
 from math import dist, isfinite
 
 from logic.persistence import Persistence
@@ -5,6 +6,10 @@ from logic.deployment_manager import DeploymentManager
 from logic.resource_manager import ResourceManager
 from logic.settings import Settings
 from logic.tower_planner import TowerPlanner
+from models.convoy.convoy import Convoy
+from models.convoy.robot_soldier import RobotSoldier
+from models.convoy.tank import Tank
+from models.convoy.truck import Truck
 from models.transport.helicopter import Helicopter
 from models.soldier.artilery import Artillery
 from models.soldier.infantry import Infantry
@@ -23,10 +28,12 @@ class GameController:
         self._graph = graph
         self._towers = towers
         self._convoy = convoy
+        self._convoyRequest = None
+        self._convoyCounts = None
         self._aiOrchestrator = aiOrchestrator    # "Generar con IA" flow (logic.ai_orchestrator.AIOrchestrator)
         self._scenario = None                    # dictionary of the last valid scenario (AI or JSON)
         self._editMode = "select"
-        self._phase = "edit"                     # "edit" (map editor) -> "deploy" (towers planned) -> "playing"
+        self._phase = "edit"                     # edit -> deploy -> loading -> playing
         self._towerPlanner = None                # result of the tower planning (logic.tower_planner.TowerPlanner)
         self._deploymentManager = None            # ground trips and bridge events during deployment
         self._errorMessage = ""                  # why the last scenario or settings failed, "" if they did not
@@ -96,6 +103,9 @@ class GameController:
     def getConvoy(self):
         return self._convoy
 
+    def getConvoyCounts(self):
+        return self._convoyCounts
+
     def setConvoy(self, convoy):
         self._convoy = convoy
 
@@ -136,6 +146,8 @@ class GameController:
 
     # Turn real time into fixed logical ticks and process the due simulation events.
     def update(self, realDelta):
+        if self._convoyRequest is not None and self._convoyRequest.done():
+            self._receiveConvoy()
         if self._clock.getStopped():
             return
         accumulator = self._clock.getAccumulator() + realDelta * self._clock.getScale()
@@ -154,14 +166,16 @@ class GameController:
     # --------- Commands called by the UI from the "newGame" screen ----------
     # Build a new game whose map is generated with AI.
     # Return True if the scenario is valid (kept in scenario); otherwise False with errorMessage.
-    def createWithAI(self):
+    async def createWithAI(self):
         self._scenario = None
 
-        if not self._aiOrchestrator.generateScenario():
+        if not await self._aiOrchestrator.generateScenario():
             self._errorMessage = self._aiOrchestrator.getErrorMessage()
             return False
         
         self._loadScenario(self._aiOrchestrator.getResponse())
+        # Map generation and convoy generation are separate requests.
+        self._scenario.pop("convoy", None)
         return True
 
     # Build a new game whose map is loaded from the JSON file the user selected (path).
@@ -251,6 +265,11 @@ class GameController:
         self._editMode = "select"
         self._phase = "edit"
         self._matchStartTime = None
+        if self._convoyRequest is not None:
+            self._convoyRequest.cancel()
+            self._convoyRequest = None
+        self._convoyCounts = None
+        self._convoy = None
         self._towerPlanner = None
         self._deploymentManager = None
         self._towers = []
@@ -600,10 +619,64 @@ class GameController:
             self._errorMessage = "Despliega al menos un soldado antes de iniciar."
             return False
 
-        self._phase = "playing"
+        counts = None
+        if self._scenario is not None:
+            counts = self._scenario.get("convoy")
+        for vertex in self._graph["MAZE"].getVertexes().values():
+            if vertex.getType() == "IN":
+                entry = vertex
+                break
+        else:
+            self._errorMessage = "Falta la entrada del laberinto para colocar el convoy."
+            return False
+
+        self._convoyRequest = asyncio.create_task(self._prepareConvoy(counts, soldiersInTowers, entry))
+
+        self._phase = "loading"
         self._matchStartTime = self._clock.getCurrentTime()
         self._errorMessage = ""
         return True
+
+    async def _prepareConvoy(self, counts, deployedSoldiers, entry):
+        if counts is None:
+            counts = await self._aiOrchestrator.generateConvoy(deployedSoldiers)
+
+        machines = []
+        for kind, machineType in (("tanks", Tank), ("trucks", Truck), ("robots", RobotSoldier)):
+            for _ in range(counts[kind]):
+                machines.append(machineType(len(machines) + 1))
+                # Large imported formations also share the event loop with the loading screen.
+                if len(machines) % 256 == 0:
+                    await asyncio.sleep(0)
+        return counts, Convoy(machines, entry)
+
+    async def close(self):
+        request = self._convoyRequest
+        if request is not None:
+            request.cancel()
+            await asyncio.gather(request, return_exceptions=True)
+            self._convoyRequest = None
+        await self._aiOrchestrator.close()
+
+    def _receiveConvoy(self):
+        request = self._convoyRequest
+        self._convoyRequest = None
+        try:
+            counts, convoy = request.result()
+        except Exception as error:
+            self._phase = "deploy"
+            self._matchStartTime = None
+            message = "No se pudo preparar el convoy."
+            if isinstance(error, ValueError):
+                message = str(error)
+            self._errorMessage = message + " Pulsa Iniciar partida para reintentar."
+            return
+
+        self._convoy = convoy
+        self._convoyCounts = counts
+        self._phase = "playing"
+        if self._scenario is not None:
+            self._scenario["convoy"] = counts
 
     # A tower is full when occupants and reserved places reach its capacity.
     def isTowerFull(self, towerLabel):

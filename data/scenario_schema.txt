@@ -6,12 +6,16 @@
         { "config_helicopter_uses": number >= 0 },
         { "config_evading_damage_time": number >= 0 },
         { "config_bridges_reconstruction_time": number > 0 },
-        { "config_towers_height: number >= 10 }
         { "config_budget": number >= 0 },
         { "config_beta": number >= 0 },
         { "config_helicopter_cost": number >= 0 },
         { "config_helicopter_speed": number > 0 }
     ],
+    "convoy": {
+        "tanks": integer >= 0,
+        "trucks": integer >= 0,
+        "robots": integer >= 0
+    },
     "graphs": [
         {
             "type": "MAZE",
@@ -73,6 +77,8 @@
 }
 
 Rules:
+- "convoy" is optional before a match. If present, it contains exactly the three counts
+  above, with at least one machine in total. If omitted, Groq supplies it at match start.
 - "type" of a vertex is a single string, not a list.
 - MAZE: exactly one vertex of type "IN" (the entry of the maze), exactly one vertex
   of type "OUT" (the exit of the maze), and every other vertex is "NORMAL".
