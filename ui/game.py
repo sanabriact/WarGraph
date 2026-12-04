@@ -1,6 +1,6 @@
 import pygame
 from functools import partial
-from ui.render.button import Button
+from ui.render.Button import Button
 from ui.render.map_renderer import MapRenderer
 from ui.render.number_input import NumberInput
 from ui.render.panel_renderer import PanelRenderer
@@ -29,6 +29,9 @@ class Game:
         # Top of each card of the shop (panel of the "deploy" phase); its "Comprar" button goes on the right
         self._shopRows = {"infantry": 110, "sniper": 162, "artillery": 214}
         self._inventoryTop = 278           # inventory of the shop, under the cards
+        self._orderButtonsY = 430
+        self._selectedSoldiers = []
+        self._selectedTower = None
         self._dragStart = None
         self._edgeEndpoints = None
         dialog = self._edgeDialogRect()
@@ -141,6 +144,24 @@ class Game:
     def setInventoryTop(self, inventoryTop):
         self._inventoryTop = inventoryTop
 
+    def getOrderButtonsY(self):
+        return self._orderButtonsY
+
+    def setOrderButtonsY(self, orderButtonsY):
+        self._orderButtonsY = orderButtonsY
+
+    def getSelectedSoldiers(self):
+        return self._selectedSoldiers
+
+    def setSelectedSoldiers(self, selectedSoldiers):
+        self._selectedSoldiers = selectedSoldiers
+
+    def getSelectedTower(self):
+        return self._selectedTower
+
+    def setSelectedTower(self, selectedTower):
+        self._selectedTower = selectedTower
+
     def getPanelRenderer(self):
         return self._panelRenderer
 
@@ -206,6 +227,8 @@ class Game:
                 Button("buyInfantry", "Comprar", (panelX + panelWidth - 88, self._shopRows["infantry"] + 8, 80, 30)),
                 Button("buySniper", "Comprar", (panelX + panelWidth - 88, self._shopRows["sniper"] + 8, 80, 30)),
                 Button("buyArtillery", "Comprar", (panelX + panelWidth - 88, self._shopRows["artillery"] + 8, 80, 30)),
+                Button("orderFeet", "A pie", (panelX, self._orderButtonsY, 120, 44)),
+                Button("orderMotorcycle", "Moto", (panelX + 128, self._orderButtonsY, 120, 44)),
             ],
             "edge": [
                 Button("back", "Cancelar", (dialog.centerx - 170, dialog.bottom - 62, 160, 44)),
@@ -240,7 +263,7 @@ class Game:
             realDelta = self._frameClock.tick(
                 self._fps) / 1000.0   # Seconds since last frame
             self._handleInput()
-            self._orchestrator._update(realDelta)
+            self._orchestrator.update(realDelta)
             self._draw()
         pygame.quit()
 
@@ -250,6 +273,8 @@ class Game:
             if inputEvent.type == pygame.QUIT:
                 self._running = False
                 break
+
+            processButtons = True
             # The fields of the settings screen read clicks and typed keys
             if self._currentScreen == "settings":
                 for numberInput in self._settingsInputs:
@@ -260,12 +285,13 @@ class Game:
             elif self._currentScreen == "game":
                 self._handleMapInput(inputEvent)
                 if self._currentScreen != "game":
-                    continue
+                    processButtons = False
             # Only the buttons of the current screen can be clicked
-            for button in self._visibleButtons(self._currentScreen):
-                if button.wasClicked(inputEvent):
-                    self._onButtonClicked(button.id)
-                    break
+            if processButtons:
+                for button in self._visibleButtons(self._currentScreen):
+                    if button.wasClicked(inputEvent):
+                        self._onButtonClicked(button.id)
+                        break
 
     # Buttons of screenName that can be seen and clicked now. On the "game" screen it depends
     # on the phase: the editor buttons while the map is built, the shop buttons in "deploy".
@@ -276,6 +302,7 @@ class Game:
 
         editorButtons = ("editMaze", "editElevated", "finishMap")
         shopButtons = ("buyInfantry", "buySniper", "buyArtillery")
+        orderButtons = ("orderFeet", "orderMotorcycle")
         phase = self._orchestrator.getPhase()
 
         visible = []
@@ -285,9 +312,15 @@ class Game:
                     visible.append(button)
             elif phase == "deploy" and button.id in shopButtons:
                 visible.append(button)
+            elif phase == "deploy" and button.id in orderButtons:
+                visible.append(button)
         return visible
 
     def _handleMapInput(self, event):
+        if self._orchestrator.getPhase() == "deploy":
+            self._handleDeployInput(event)
+            return
+
         mode = self._orchestrator.getEditMode()
         if mode not in ("MAZE", "ELEVATED"):
             return
@@ -332,6 +365,33 @@ class Game:
 
         elif event.type == pygame.WINDOWFOCUSLOST:
             self._dragStart = None
+
+    def _handleDeployInput(self, event):
+        if event.type != pygame.MOUSEBUTTONUP or event.button != 1:
+            return
+
+        renderer = self._mapRenderer
+        mapArea = renderer.getMapArea()
+        scale = renderer.getScale(self._orchestrator.getScenario())
+        if mapArea.collidepoint(event.pos):
+            elevatedGraph = self._orchestrator.getGraph()["ELEVATED"]
+            towerLabel = renderer.findVertex(elevatedGraph, event.pos, scale)
+            if towerLabel is not None:
+                vertex = elevatedGraph.getVertexes()[towerLabel]
+                if vertex.getType() == "TOWER":
+                    self._selectedTower = towerLabel
+            return
+
+        panel = pygame.Rect(mapArea.right, 0, self._dimensions[0] - mapArea.right, mapArea.height)
+        inventory = self._orchestrator.getResourceManager().getInventory()
+        for index in range(len(inventory)):
+            slotRect = self._panelRenderer.inventorySlotRect(panel, self._inventoryTop, index)
+            if slotRect.collidepoint(event.pos):
+                if index in self._selectedSoldiers:
+                    self._selectedSoldiers.remove(index)
+                else:
+                    self._selectedSoldiers.append(index)
+                break
 
     # Open the dialog of an elevated bridge, which asks for its resistance.
     def _openEdge(self, origin, destination):
@@ -388,6 +448,16 @@ class Game:
                 self._orchestrator.buySoldier("sniper")
             elif buttonId == "buyArtillery":
                 self._orchestrator.buySoldier("artillery")
+            elif buttonId == "orderFeet":
+                if self._orchestrator.orderTransport(
+                        self._selectedSoldiers, self._selectedTower, "feet"):
+                    self._selectedSoldiers = []
+                    self._selectedTower = None
+            elif buttonId == "orderMotorcycle":
+                if self._orchestrator.orderTransport(
+                        self._selectedSoldiers, self._selectedTower, "motorcycle"):
+                    self._selectedSoldiers = []
+                    self._selectedTower = None
 
         elif self._currentScreen == "edge":
             if buttonId == "saveEdge":
@@ -475,7 +545,20 @@ class Game:
         scale = renderer.getScale(self._orchestrator.getScenario())
         self._screen.set_clip(area)
         self._orchestrator.renderMap(partial(renderer.drawTerrain, self._screen),
-                                     partial(renderer.drawGraph, self._screen, scale=scale))
+                                     partial(
+                                         renderer.drawGraph,
+                                         self._screen,
+                                         scale=scale,
+                                         selectedTower=self._selectedTower,
+                                         towers=self._orchestrator.getTowers(),
+                                     ))
+        travellers = self._orchestrator.getTravellers()
+        self._mapRenderer.drawTravellers(
+            self._screen,
+            travellers,
+            scale,
+            self._panelRenderer.getSmallIcons(),
+        )
         if self._dragStart is not None and self._dragStart[1] is not None:
             graph = self._orchestrator.getGraph()[self._orchestrator.getEditMode()]
             node = graph.getVertexes()[self._dragStart[1]]
@@ -498,6 +581,7 @@ class Game:
             self._panelRenderer.drawShop(
                 self._screen, panel, self._orchestrator.getResourceManager(),
                 shopRows=self._shopRows, inventoryTop=self._inventoryTop, errorMessage=errorMessage,
+                selectedSoldiers=self._selectedSoldiers, selectedTower=self._selectedTower,
             )
 
     def _drawTitle(self, text):

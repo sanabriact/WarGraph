@@ -5,6 +5,7 @@ class Edge:
         self._labels = labels            # (label1, label2) of its endpoints; order does not matter (undirected)
         self._available = True           # False while it cannot be crossed (e.g. a destroyed bridge)
         self._resistance = resistance    # bridges only; None in a maze corridor
+        self._maxResistance = resistance # resistance restored when an elevated bridge is rebuilt
         self._times = times              # transport -> seconds to cross it, e.g. {"feet": 12, "motorcycle": 5}
         self._danger = 0                 # P(e), updated during the game
         self._length = length
@@ -27,6 +28,12 @@ class Edge:
 
     def setResistance(self, resistance):
         self._resistance = resistance
+
+    def getMaxResistance(self):
+        return self._maxResistance
+
+    def setMaxResistance(self, maxResistance):
+        self._maxResistance = maxResistance
 
     def getTimes(self):
         return self._times

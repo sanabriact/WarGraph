@@ -1,6 +1,7 @@
 from math import dist, isfinite
 
 from logic.persistence import Persistence
+from logic.deployment_manager import DeploymentManager
 from logic.resource_manager import ResourceManager
 from logic.settings import Settings
 from logic.tower_planner import TowerPlanner
@@ -26,6 +27,7 @@ class GameController:
         self._editMode = "select"
         self._phase = "edit"                     # "edit" (map editor) -> "deploy" (towers planned) -> "playing"
         self._towerPlanner = None                # result of the tower planning (logic.tower_planner.TowerPlanner)
+        self._deploymentManager = None            # ground trips and bridge events during deployment
         self._errorMessage = ""                  # why the last scenario or settings failed, "" if they did not
         # Configurable values of the game, starting with the default ones
         self._settings = Settings(
@@ -77,6 +79,12 @@ class GameController:
     def setTowerPlanner(self, towerPlanner):
         self._towerPlanner = towerPlanner
 
+    def getDeploymentManager(self):
+        return self._deploymentManager
+
+    def setDeploymentManager(self, deploymentManager):
+        self._deploymentManager = deploymentManager
+
     def getTowers(self):
         return self._towers
 
@@ -114,17 +122,19 @@ class GameController:
         self._settings = settings
 
     # Turn real time into fixed logical ticks and process the due simulation events.
-    def _update(self, realDelta):
+    def update(self, realDelta):
         if self._clock.getStopped():
             return
         accumulator = self._clock.getAccumulator() + realDelta * self._clock.getScale()
         fixedStep = self._clock.getFixedStep()
         while accumulator >= fixedStep:
-            accumulator -= fixedStep
-            self._clock.setCurrentTime(
-                self._clock.getCurrentTime() + fixedStep)
+            accumulator = round(accumulator - fixedStep, 10)
+            # Round fixed-step time so floating-point drift does not delay due events.
+            nextTime = round(self._clock.getCurrentTime() + fixedStep, 10)
+            self._clock.setCurrentTime(nextTime)
             for event in self._eventManager.popDueEvents(self._clock.getCurrentTime()):
-                pass   # pending: dispatch each event type to its handler
+                if self._deploymentManager is not None:
+                    self._deploymentManager.handleEvent(event)
         self._clock.setAccumulator(accumulator)
 
     
@@ -228,6 +238,7 @@ class GameController:
         self._editMode = "select"
         self._phase = "edit"
         self._towerPlanner = None
+        self._deploymentManager = None
         self._towers = []
         self._resourceManager = None
         self._graph = {"MAZE": Graph("MAZE"), "ELEVATED": Graph("ELEVATED")}
@@ -258,14 +269,13 @@ class GameController:
                 if group["graph_type"] == "MAZE":
                     corridor = Edge(labels, resistance=None, times={}, length=link["length"], velocity=link["velocity"])
                     graph.insertEdge(corridor)
-                    continue
+                else:
+                    # Elevated bridge: resistance, times on foot and by motorcycle, and length
+                    times = {}
+                    for item in link["times"]:
+                        times.update(item)
 
-                # Elevated bridge: resistance, times on foot and by motorcycle, and length
-                times = {}
-                for item in link["times"]:
-                    times.update(item)
-
-                graph.insertEdge(Edge(labels, link["resistance"], times, link["length"]))
+                    graph.insertEdge(Edge(labels, link["resistance"], times, link["length"]))
 
     # The UI supplies drawing functions; all graphics objects stay in ui/.
     # drawGraph(graph, highlighted) also receives the edges to highlight: the watched
@@ -459,6 +469,16 @@ class GameController:
         self._towerPlanner = planner
         self._towers = self._buildTowers()
         self._resourceManager = ResourceManager(self._settings.getBudget(), self._buildCosts())
+        baseLabel = self._towerPlanner.getBaseLabel()
+        self._deploymentManager = DeploymentManager(
+            elevatedGraph=self._graph["ELEVATED"],
+            towers=self._towers,
+            resourceManager=self._resourceManager,
+            eventManager=self._eventManager,
+            clock=self._clock,
+            settings=self._settings,
+            baseLabel=baseLabel,
+        )
         self._editMode = "finished"
         self._phase = "deploy"
         self._errorMessage = ""
@@ -526,3 +546,19 @@ class GameController:
 
         self._errorMessage = ""
         return True
+
+    def orderTransport(self, inventoryIndexes, towerLabel, transport):
+        if self._phase != "deploy" or self._deploymentManager is None:
+            self._errorMessage = "Los traslados solo se pueden ordenar durante el despliegue."
+            return False
+
+        result = self._deploymentManager.orderTransport(inventoryIndexes, towerLabel, transport)
+        self._errorMessage = self._deploymentManager.getErrorMessage()
+        return result
+
+    def getTravellers(self):
+        if self._deploymentManager is None:
+            return []
+
+        renderTime = self._clock.getCurrentTime() + self._clock.getAccumulator()
+        return self._deploymentManager.getTravellers(renderTime)

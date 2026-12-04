@@ -160,7 +160,10 @@ class MapRenderer:
         screen.blit(self._terrain, self._mapArea)
 
     # highlighted: edges drawn with a stripe on top (watched corridors of the maze, TE of the elevated graph).
-    def drawGraph(self, screen, graph, highlighted, scale):
+    def drawGraph(self, screen, graph, highlighted, scale, selectedTower=None, towers=None):
+        if towers is None:
+            towers = []
+
         nodes = graph.getVertexes()
         layer = graph.getId()
         positions = {}
@@ -179,11 +182,48 @@ class MapRenderer:
             for edge in node.getEdges():
                 if edge not in drawn:
                     a, b = edge.getLabels()
-                    self._drawEdge(screen, positions[a], positions[b], layer, edge in highlighted)
+                    self._drawEdge(
+                        screen,
+                        positions[a],
+                        positions[b],
+                        layer,
+                        edge in highlighted,
+                        edge.getAvailable(),
+                    )
                     drawn.add(edge)
 
         for label, node in nodes.items():
             self._drawVertex(screen, positions[label], label, node.getType(), layer)
+            if layer == "ELEVATED" and node.getType() == "TOWER":
+                for tower in towers:
+                    if tower.getVertexLabel() == label:
+                        occupied = len(tower.getSoldiers()) + tower.getReservationQueue().size()
+                        occupancy = str(occupied) + "/" + str(tower.getCapacity())
+                        text = self._parts["font"].render(occupancy, True, (252, 244, 220), (49, 44, 42))
+                        textRect = text.get_rect(midleft=(positions[label][0] + 10, positions[label][1] - 9))
+                        screen.blit(text, textRect)
+                        break
+            if selectedTower == label and layer == "ELEVATED":
+                pygame.draw.circle(screen, (246, 198, 98), positions[label], 15, width=3)
+
+    def drawTravellers(self, screen, travellers, scale, icons):
+        for index in range(len(travellers)):
+            traveller = travellers[index]
+            coordinates = self.toScreen(traveller["coordinates"], scale)
+            offset = 0
+            for previousIndex in range(index):
+                previous = travellers[previousIndex]
+                if previous["coordinates"] == traveller["coordinates"]:
+                    offset += 8
+            coordinates = (coordinates[0] + offset, coordinates[1])
+            icon = icons[traveller["kind"]]
+            iconRect = icon.get_rect(center=coordinates)
+            screen.blit(icon, iconRect)
+            if traveller["transport"] == "motorcycle":
+                marker = (coordinates[0] + 10, coordinates[1] - 12)
+                pygame.draw.circle(screen, (246, 198, 98), marker, 8)
+                label = self._parts["font"].render("M", True, (44, 37, 40))
+                screen.blit(label, label.get_rect(center=marker))
 
     # Circle of radius RV: a maze corridor is watched when its midpoint (white dot) falls inside.
     def _drawWatchRadius(self, screen, pos, node, scale):
@@ -199,7 +239,17 @@ class MapRenderer:
             color = (226, 84, 62)
         pygame.draw.circle(screen, color, pos, radius, width=1)
 
-    def _drawEdge(self, screen, start, end, layer, highlighted):
+    def _drawEdge(self, screen, start, end, layer, highlighted, available):
+        if not available:
+            pygame.draw.line(screen, (76, 78, 82), start, end, width=10)
+            steps = max(1, math.ceil(math.dist(start, end) / 5))
+            for step in range(0, steps + 1, 3):
+                progress = step / steps
+                x = round(start[0] + (end[0] - start[0]) * progress)
+                y = round(start[1] + (end[1] - start[1]) * progress)
+                pygame.draw.circle(screen, (178, 180, 184), (x, y), 2)
+            return
+
         maze = layer == "MAZE"
         if maze:
             pygame.draw.line(screen, (49, 39, 31), start, end, width=15)

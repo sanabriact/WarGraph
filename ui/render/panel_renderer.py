@@ -178,9 +178,17 @@ class PanelRenderer:
         screen.blit(background, box)
         pygame.draw.rect(screen, accent, box, width=1, border_radius=10)
 
+    def inventorySlotRect(self, panel, inventoryTop, index):
+        column = index % 6
+        row = index // 6
+        x = panel.left + 16 + column * 41
+        y = inventoryTop + 26 + row * 32
+        return pygame.Rect(x, y, 36, 30)
+
     # Compact shop of the "deploy" phase: budget, one card per soldier kind and the inventory.
     # shopRows: kind -> top of its card; Game puts the "Comprar" button at the right of each card.
-    def drawShop(self, screen, panel, resourceManager, shopRows, inventoryTop, errorMessage):
+    def drawShop(self, screen, panel, resourceManager, shopRows, inventoryTop, errorMessage,
+                 selectedSoldiers, selectedTower):
         screen.fill((30, 28, 42), panel)
         x = panel.left + 16
         cardWidth = panel.width - 32
@@ -219,14 +227,28 @@ class PanelRenderer:
             y = self._drawText(screen, panel, "Compra soldados para enviarlos a las torres.", y, (150, 146, 140), self._smallFont)
         else:
             column = 0
-            for soldier in inventory:
-                screen.blit(self._smallIcons[soldier.getKind()], (x + column * 41, y))
+            for index in range(len(inventory)):
+                soldier = inventory[index]
+                slotRect = self.inventorySlotRect(panel, inventoryTop, index)
+                if index in selectedSoldiers:
+                    pygame.draw.rect(screen, (71, 68, 95), slotRect, border_radius=4)
+                    pygame.draw.rect(screen, (246, 198, 98), slotRect, width=2, border_radius=4)
+                else:
+                    pygame.draw.rect(screen, (55, 51, 66), slotRect, width=1, border_radius=4)
+                screen.blit(self._smallIcons[soldier.getKind()], (slotRect.left + 6, slotRect.top + 1))
                 column += 1
                 if column == 6:
                     column = 0
                     y += 32
             if column > 0:
                 y += 32
+
+        selectionText = "Seleccionados: " + str(len(selectedSoldiers)) + " · Torre: "
+        if selectedTower is None:
+            selectionText += "Elige una torre en el mapa"
+        else:
+            selectionText += str(selectedTower)
+        self._drawText(screen, panel, selectionText, y + 2, (224, 221, 215), self._smallFont)
 
         if errorMessage:
             self._drawText(screen, panel, errorMessage, max(y + 6, 640), (255, 152, 143), self._smallFont)
