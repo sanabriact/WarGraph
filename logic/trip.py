@@ -1,15 +1,18 @@
+# One transport operation in progress: soldiers that travel together to a tower.
+# It only keeps the state; DeploymentManager moves it edge by edge with events.
 class Trip:
     def __init__(self, tripId, soldiers, transport, towerLabel, currentLabel):
-        self._tripId = tripId
-        self._soldiers = soldiers
-        self._transport = transport
-        self._towerLabel = towerLabel
-        self._currentLabel = currentLabel
-        self._currentEdge = None
-        self._nextLabel = None
-        self._edgeStartTime = 0.0
-        self._edgeDuration = 0.0
-        self._state = "moving"
+        self._tripId = tripId              # increasing number, tie-breaker between trips
+        self._soldiers = soldiers          # list of Soldier carried
+        self._transport = transport        # "feet" or "motorcycle" (key of edge.getTimes())
+        self._towerLabel = towerLabel      # destination tower
+        self._currentLabel = currentLabel  # vertex where it is, or the one it left
+        self._currentEdge = None           # Edge being crossed, None while at a vertex
+        self._nextLabel = None             # other endpoint of currentEdge
+        self._edgeStartTime = 0.0          # logical second when it entered currentEdge
+        self._edgeDuration = 0.0           # seconds needed to cross currentEdge
+        self._state = "moving"             # "moving", "waiting" (no route) or "arrived" (operation finished)
+        self._stops = []                   # helicopter only: [towerLabel, soldiers to drop] still to visit
 
     def getTripId(self):
         return self._tripId
@@ -70,3 +73,9 @@ class Trip:
 
     def setState(self, state):
         self._state = state
+
+    def getStops(self):
+        return self._stops
+
+    def setStops(self, stops):
+        self._stops = stops

@@ -52,3 +52,20 @@ class ResourceManager:
         self._inventory.append(soldier)
         self._errorMessage = ""
         return True
+
+    # Promise amount to an operation that has just started (e.g. a helicopter flight): it moves
+    # from available to reserved. Return True, or False with errorMessage and nothing changed.
+    def reserve(self, amount):
+        if amount > self._availableMoney:
+            self._errorMessage = ("Saldo insuficiente: la operación cuesta " + str(amount) +
+                                  " y hay " + str(self._availableMoney) + " disponibles.")
+            return False
+
+        self._availableMoney -= amount
+        self._reservedMoney += amount
+        self._errorMessage = ""
+        return True
+
+    # The operation finished: the money reserved for it is spent.
+    def chargeReserved(self, amount):
+        self._reservedMoney -= amount

@@ -1,6 +1,6 @@
 import pygame
 from functools import partial
-from ui.render.Button import Button
+from ui.render.button import Button
 from ui.render.map_renderer import MapRenderer
 from ui.render.number_input import NumberInput
 from ui.render.panel_renderer import PanelRenderer
@@ -29,7 +29,8 @@ class Game:
         # Top of each card of the shop (panel of the "deploy" phase); its "Comprar" button goes on the right
         self._shopRows = {"infantry": 110, "sniper": 162, "artillery": 214}
         self._inventoryTop = 278           # inventory of the shop, under the cards
-        self._orderButtonsY = 430
+        self._orderButtonsY = 430          # row of the "A pie" and "Moto" buttons; "Helicóptero" goes 52 px below
+        self._helicopterInfoY = 534        # status line of the helicopter, under its button
         self._selectedSoldiers = []
         self._selectedTower = None
         self._dragStart = None
@@ -150,6 +151,12 @@ class Game:
     def setOrderButtonsY(self, orderButtonsY):
         self._orderButtonsY = orderButtonsY
 
+    def getHelicopterInfoY(self):
+        return self._helicopterInfoY
+
+    def setHelicopterInfoY(self, helicopterInfoY):
+        self._helicopterInfoY = helicopterInfoY
+
     def getSelectedSoldiers(self):
         return self._selectedSoldiers
 
@@ -229,6 +236,7 @@ class Game:
                 Button("buyArtillery", "Comprar", (panelX + panelWidth - 88, self._shopRows["artillery"] + 8, 80, 30)),
                 Button("orderFeet", "A pie", (panelX, self._orderButtonsY, 120, 44)),
                 Button("orderMotorcycle", "Moto", (panelX + 128, self._orderButtonsY, 120, 44)),
+                Button("orderHelicopter", "Helicóptero", (panelX, self._orderButtonsY + 52, panelWidth, 44)),
             ],
             "edge": [
                 Button("back", "Cancelar", (dialog.centerx - 170, dialog.bottom - 62, 160, 44)),
@@ -302,7 +310,7 @@ class Game:
 
         editorButtons = ("editMaze", "editElevated", "finishMap")
         shopButtons = ("buyInfantry", "buySniper", "buyArtillery")
-        orderButtons = ("orderFeet", "orderMotorcycle")
+        orderButtons = ("orderFeet", "orderMotorcycle", "orderHelicopter")
         phase = self._orchestrator.getPhase()
 
         visible = []
@@ -437,7 +445,10 @@ class Game:
         elif self._currentScreen == "game":
             self._dragStart = None
             if buttonId == "finishMap":
-                self._orchestrator.finishMap()
+                # A new deployment starts without the selection of a previous game
+                if self._orchestrator.finishMap():
+                    self._selectedSoldiers = []
+                    self._selectedTower = None
             elif buttonId == "editMaze":
                 self._orchestrator.selectLayer("MAZE")
             elif buttonId == "editElevated":
@@ -456,6 +467,11 @@ class Game:
             elif buttonId == "orderMotorcycle":
                 if self._orchestrator.orderTransport(
                         self._selectedSoldiers, self._selectedTower, "motorcycle"):
+                    self._selectedSoldiers = []
+                    self._selectedTower = None
+            elif buttonId == "orderHelicopter":
+                if self._orchestrator.orderTransport(
+                        self._selectedSoldiers, self._selectedTower, "helicopter"):
                     self._selectedSoldiers = []
                     self._selectedTower = None
 
@@ -582,6 +598,8 @@ class Game:
                 self._screen, panel, self._orchestrator.getResourceManager(),
                 shopRows=self._shopRows, inventoryTop=self._inventoryTop, errorMessage=errorMessage,
                 selectedSoldiers=self._selectedSoldiers, selectedTower=self._selectedTower,
+                deploymentManager=self._orchestrator.getDeploymentManager(),
+                helicopterInfoY=self._helicopterInfoY,
             )
 
     def _drawTitle(self, text):

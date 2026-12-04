@@ -185,10 +185,11 @@ class PanelRenderer:
         y = inventoryTop + 26 + row * 32
         return pygame.Rect(x, y, 36, 30)
 
-    # Compact shop of the "deploy" phase: budget, one card per soldier kind and the inventory.
-    # shopRows: kind -> top of its card; Game puts the "Comprar" button at the right of each card.
+    # Compact shop of the "deploy" phase: budget, one card per soldier kind, the inventory and
+    # the helicopter status. shopRows: kind -> top of its card; Game puts the "Comprar" button
+    # at the right of each card and the transport buttons between the inventory and helicopterInfoY.
     def drawShop(self, screen, panel, resourceManager, shopRows, inventoryTop, errorMessage,
-                 selectedSoldiers, selectedTower):
+                 selectedSoldiers, selectedTower, deploymentManager, helicopterInfoY):
         screen.fill((30, 28, 42), panel)
         x = panel.left + 16
         cardWidth = panel.width - 32
@@ -250,6 +251,20 @@ class PanelRenderer:
             selectionText += str(selectedTower)
         self._drawText(screen, panel, selectionText, y + 2, (224, 221, 215), self._smallFont)
 
+        # Helicopter: flights left, cost per flight and whether it is flying
+        if deploymentManager is not None:
+            helicopter = deploymentManager.getHelicopter()
+            status = "En tierra"
+            statusColor = (150, 146, 140)
+            if deploymentManager.isHelicopterBusy():
+                status = "En vuelo"
+                statusColor = (246, 198, 98)
+
+            screen.blit(self._smallIcons["helicopter"], (x, helicopterInfoY + 2))
+            helicopterText = f"Vuelos: {helicopter.getRemainingUses():g} · {helicopter.getCost():g} por vuelo"
+            screen.blit(self._smallFont.render(helicopterText, True, (190, 186, 178)), (x + 30, helicopterInfoY + 2))
+            screen.blit(self._smallFont.render(status, True, statusColor), (x + 30, helicopterInfoY + 20))
+
         if errorMessage:
             self._drawText(screen, panel, errorMessage, max(y + 6, 640), (255, 152, 143), self._smallFont)
 
@@ -298,6 +313,8 @@ class PanelRenderer:
 
         self._icons["coin"] = self._makeCoin(22)
         self._smallIcons["coin"] = self._makeCoin(12)
+        self._smallIcons["helicopter"] = self._fromPixels(self._helicopterPixels(), palette, 2)   # 24 x 16
+
         towerPalette = {"R": (226, 84, 62), "S": (176, 166, 152), "K": (44, 37, 40)}
         self._icons["tower"] = self._fromPixels(self._towerPixels(), towerPalette, 2)   # 18 x 22
 
@@ -373,6 +390,19 @@ class PanelRenderer:
             "..SSKSS..",
             ".SSSKSSS.",
             "SSSSSSSSS",
+        ]
+
+    # Rotor, cabin with window, tail and landing skids.
+    def _helicopterPixels(self):
+        return [
+            "MMMMMMMMMM..",
+            "....DD......",
+            "..GGGGG.....",
+            ".GCCGGGGGGGG",
+            ".GCCGGGG...G",
+            "..GGGGG.....",
+            "...D...D....",
+            ".DDDDDDDD...",
         ]
 
     # Cannon on a wooden carriage with two wheels.

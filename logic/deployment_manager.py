@@ -1,18 +1,30 @@
+from math import dist
+
 from logic.trip import Trip
 
 
+# Ground transport orders of the deployment (sections 7 and 8 of the statement). It never imports pygame.
+# A trip moves edge by edge through the whole elevated graph: at every vertex the route to the
+# tower is computed again with Dijkstra, so fallen bridges are avoided. Every motorcycle that
+# finishes crossing a bridge lowers its resistance by 1; at 0 the bridge falls and is rebuilt tp
+# seconds later. Trips without a route wait at their vertex and retry when a bridge is rebuilt.
+# Helicopter (section 9): a single helicopter flies in a straight line from the base, drops at
+# each tower as many soldiers as fit there, takes the rest to the nearest tower with free places
+# and goes back to the base. It does not use bridges. Its cost is reserved when the flight is
+# ordered and charged when it is back at the base.
 class DeploymentManager:
-    def __init__(self, elevatedGraph, towers, resourceManager, eventManager, clock, settings, baseLabel):
-        self._elevatedGraph = elevatedGraph
-        self._towers = towers
-        self._resourceManager = resourceManager
-        self._eventManager = eventManager
+    def __init__(self, elevatedGraph, towers, resourceManager, eventManager, clock, settings, baseLabel, helicopter):
+        self._elevatedGraph = elevatedGraph      # Ge, the soldiers travel over all of it
+        self._towers = towers                    # list of Tower
+        self._resourceManager = resourceManager  # inventory of the soldiers waiting at the base
+        self._eventManager = eventManager        # "tripEdgeEnd" and "bridgeRebuilt" events
         self._clock = clock
-        self._settings = settings
-        self._baseLabel = baseLabel
-        self._trips = []
+        self._settings = settings                # tp, time to rebuild a bridge
+        self._baseLabel = baseLabel              # every ground trip starts at the base
+        self._trips = []                         # Trip list, in increasing tripId order
         self._nextTripId = 1
-        self._errorMessage = ""
+        self._errorMessage = ""                  # why the last order failed, "" if it did not
+        self._helicopter = helicopter            # models.transport.helicopter.Helicopter (cost, remainingUses)
 
     def getElevatedGraph(self):
         return self._elevatedGraph
@@ -68,12 +80,22 @@ class DeploymentManager:
     def setNextTripId(self, nextTripId):
         self._nextTripId = nextTripId
 
+    def getHelicopter(self):
+        return self._helicopter
+
+    def setHelicopter(self, helicopter):
+        self._helicopter = helicopter
+
     def getErrorMessage(self):
         return self._errorMessage
 
     def setErrorMessage(self, errorMessage):
         self._errorMessage = errorMessage
 
+    # Order a trip from the base to towerLabel. transport: "feet" (1 soldier), "motorcycle"
+    # (1 or 2 soldiers on the same motorcycle) or "helicopter" (1 to 4 soldiers, see _orderFlight).
+    # All or nothing: return True and reserve the places of the towers, or False with errorMessage
+    # and nothing changed.
     def orderTransport(self, inventoryIndexes, towerLabel, transport):
         if self._resourceManager is None:
             self._errorMessage = "No hay un inventario disponible para ordenar traslados."
@@ -83,16 +105,21 @@ class DeploymentManager:
             self._errorMessage = "Selecciona los soldados que deseas trasladar."
             return False
 
-        if transport not in ("feet", "motorcycle"):
-            self._errorMessage = "El transporte debe ser a pie o en motocicleta."
+        if transport not in ("feet", "motorcycle", "helicopter"):
+            self._errorMessage = "El transporte debe ser a pie, en motocicleta o en helicóptero."
             return False
 
         if transport == "feet" and len(inventoryIndexes) != 1:
             self._errorMessage = "El traslado a pie requiere exactamente un soldado."
             return False
 
-        if transport == "motorcycle" and (len(inventoryIndexes) < 1 or len(inventoryIndexes) > 2):
+        if transport == "motorcycle" and len(inventoryIndexes) > 2:
             self._errorMessage = "Una motocicleta puede trasladar uno o dos soldados."
+            return False
+
+        if transport == "helicopter" and len(inventoryIndexes) > self._helicopter.getCapacity():
+            self._errorMessage = ("El helicóptero puede trasladar hasta " +
+                                  str(self._helicopter.getCapacity()) + " soldados.")
             return False
 
         inventory = self._resourceManager.getInventory()
@@ -113,12 +140,15 @@ class DeploymentManager:
             self._errorMessage = "Selecciona una torre válida en el mapa."
             return False
 
+        if transport == "helicopter":
+            return self._orderFlight(selectedIndexes, selectedSoldiers, tower)
+
         if self._freeSlots(tower) < len(selectedSoldiers):
             self._errorMessage = "La torre no tiene cupo suficiente para esos soldados."
             return False
 
         try:
-            distances, route = self._elevatedGraph.dijkstra(
+            _, route = self._elevatedGraph.dijkstra(
                 self._baseLabel,
                 towerLabel,
                 weightKey=transport,
@@ -130,12 +160,7 @@ class DeploymentManager:
             self._errorMessage = "No existe una ruta disponible hasta esa torre."
             return False
 
-        remainingInventory = []
-        for index in range(len(inventory)):
-            if index not in selectedIndexes:
-                remainingInventory.append(inventory[index])
-
-        self._resourceManager.setInventory(remainingInventory)
+        self._removeFromInventory(selectedIndexes)
         reservationQueue = tower.getReservationQueue()
         for soldier in selectedSoldiers:
             reservationQueue.enqueue(soldier)
@@ -149,27 +174,178 @@ class DeploymentManager:
         )
         self._nextTripId += 1
         self._trips.append(trip)
-        self._startNextEdge(trip)
+        self._startNextEdge(trip, self._clock.getCurrentTime())
         self._errorMessage = ""
         return True
 
+    # Helicopter flight with the selected soldiers to tower (already validated by orderTransport).
+    # Checks: helicopter on the ground, uses left, money for the flight and free places: the
+    # destination keeps as many as fit and the rest go to the nearest towers with free places.
+    def _orderFlight(self, selectedIndexes, selectedSoldiers, tower):
+        if self.isHelicopterBusy():
+            self._errorMessage = "El helicóptero está en vuelo; espera a que vuelva a la base."
+            return False
+
+        if self._helicopter.getRemainingUses() <= 0:
+            self._errorMessage = "El helicóptero ya no tiene vuelos disponibles."
+            return False
+
+        if self._freeSlots(tower) <= 0:
+            self._errorMessage = "La torre no tiene cupo para más soldados."
+            return False
+
+        stops = self._planFlightStops(tower, selectedSoldiers)
+        if not stops:
+            self._errorMessage = "Las torres no tienen cupo suficiente para esos soldados."
+            return False
+
+        if not self._resourceManager.reserve(self._helicopter.getCost()):
+            self._errorMessage = self._resourceManager.getErrorMessage()
+            return False
+
+        # From here nothing can fail: take the soldiers and reserve the places of every stop
+        self._helicopter.setRemainingUses(self._helicopter.getRemainingUses() - 1)
+        self._removeFromInventory(selectedIndexes)
+        for towerLabel, soldiers in stops:
+            reservationQueue = self._findTower(towerLabel).getReservationQueue()
+            for soldier in soldiers:
+                reservationQueue.enqueue(soldier)
+
+        trip = Trip(
+            tripId=self._nextTripId,
+            soldiers=list(selectedSoldiers),
+            transport="helicopter",
+            towerLabel=tower.getVertexLabel(),
+            currentLabel=self._baseLabel,
+        )
+        trip.setStops(stops)
+        self._nextTripId += 1
+        self._trips.append(trip)
+        self._startFlightLeg(trip, stops[0][0], self._clock.getCurrentTime())
+        self._errorMessage = ""
+        return True
+
+    # Split soldiers into stops [towerLabel, soldiers]: first the destination tower, then the
+    # tower with free places nearest (straight line) to the previous stop, ties by label.
+    # Return [] if the towers do not have places for all of them. Nothing is changed here.
+    def _planFlightStops(self, tower, soldiers):
+        vertexes = self._elevatedGraph.getVertexes()
+        stops = []
+        visited = set()
+        pending = list(soldiers)
+        current = tower
+
+        while current is not None and pending:
+            take = min(self._freeSlots(current), len(pending))
+            if take > 0:
+                stops.append([current.getVertexLabel(), pending[:take]])
+                pending = pending[take:]
+            visited.add(current.getVertexLabel())
+
+            # Nearest tower not visited yet that still has free places
+            origin = vertexes[current.getVertexLabel()].getCoordinates()
+            nearest = None
+            nearestDistance = 0
+            for candidate in self._towers:
+                label = candidate.getVertexLabel()
+                if label not in visited and self._freeSlots(candidate) > 0:
+                    distance = dist(origin, vertexes[label].getCoordinates())
+                    closer = nearest is None or distance < nearestDistance
+                    tie = nearest is not None and distance == nearestDistance and label < nearest.getVertexLabel()
+                    if closer or tie:
+                        nearest = candidate
+                        nearestDistance = distance
+            current = nearest
+
+        if pending:
+            return []
+        return stops
+
+    # True while the helicopter is flying, including the way back to the base.
+    def isHelicopterBusy(self):
+        for trip in self._trips:
+            if trip.getTransport() == "helicopter" and trip.getState() != "arrived":
+                return True
+        return False
+
+    # Fly in a straight line from the current vertex of trip to targetLabel, starting at startTime.
+    def _startFlightLeg(self, trip, targetLabel, startTime):
+        vertexes = self._elevatedGraph.getVertexes()
+        origin = vertexes[trip.getCurrentLabel()].getCoordinates()
+        target = vertexes[targetLabel].getCoordinates()
+        duration = dist(origin, target) / self._helicopter.getVelocity()
+
+        trip.setNextLabel(targetLabel)
+        trip.setEdgeStartTime(startTime)
+        trip.setEdgeDuration(duration)
+        trip.setState("moving")
+        self._eventManager.schedule(
+            time=startTime + duration,
+            priority=1,
+            eventType="flightLegEnd",
+            data=trip,
+        )
+
+    # The helicopter reached the end of a leg: drop the soldiers of that stop and fly to the
+    # next one, or back to the base. Back at the base, the reserved money is charged.
+    def _onFlightLegEnd(self, trip, eventTime):
+        if trip.getState() != "moving":
+            return
+
+        trip.setCurrentLabel(trip.getNextLabel())
+        trip.setNextLabel(None)
+
+        stops = trip.getStops()
+        if stops and stops[0][0] == trip.getCurrentLabel():
+            towerLabel, soldiers = stops.pop(0)
+            self._placeSoldiers(towerLabel, soldiers)
+
+            onBoard = []
+            for soldier in trip.getSoldiers():
+                if soldier not in soldiers:
+                    onBoard.append(soldier)
+            trip.setSoldiers(onBoard)
+
+        if stops:
+            self._startFlightLeg(trip, stops[0][0], eventTime)
+        elif trip.getCurrentLabel() != self._baseLabel:
+            self._startFlightLeg(trip, self._baseLabel, eventTime)
+        else:
+            self._resourceManager.chargeReserved(self._helicopter.getCost())
+            trip.setState("arrived")
+
+    # Take the soldiers at selectedIndexes out of the inventory, keeping the order of the rest.
+    def _removeFromInventory(self, selectedIndexes):
+        inventory = self._resourceManager.getInventory()
+        remainingInventory = []
+        for index in range(len(inventory)):
+            if index not in selectedIndexes:
+                remainingInventory.append(inventory[index])
+
+        self._resourceManager.setInventory(remainingInventory)
+
+    # Dispatch an event to its handler. Handlers receive the scheduled time of the event, not the
+    # time of the clock tick that popped it, so the result does not depend on fixedStep.
     def handleEvent(self, event):
         eventHandlers = {
             "tripEdgeEnd": self._onEdgeEnd,
             "bridgeRebuilt": self._onBridgeRebuilt,
+            "flightLegEnd": self._onFlightLegEnd,
         }
         handler = eventHandlers.get(event.getEventType())
         if handler is not None:
-            handler(event.getData())
+            handler(event.getData(), event.getTime())
 
-    def _startNextEdge(self, trip):
+    # From the current vertex of trip, enter the first edge of the shortest route to its tower,
+    # starting at startTime. Without a route the trip waits at its vertex.
+    def _startNextEdge(self, trip, startTime):
         if trip.getState() == "arrived":
             return
 
         currentLabel = trip.getCurrentLabel()
         towerLabel = trip.getTowerLabel()
         try:
-            distances, route = self._elevatedGraph.dijkstra(
+            _, route = self._elevatedGraph.dijkstra(
                 currentLabel,
                 towerLabel,
                 weightKey=trip.getTransport(),
@@ -207,7 +383,7 @@ class DeploymentManager:
             trip.setState("waiting")
             return
 
-        edgeStartTime = self._clock.getCurrentTime()
+        edgeStartTime = startTime
         trip.setCurrentEdge(nextEdge)
         trip.setNextLabel(nextLabel)
         trip.setEdgeStartTime(edgeStartTime)
@@ -220,7 +396,8 @@ class DeploymentManager:
             data=trip,
         )
 
-    def _onEdgeEnd(self, trip):
+    # The trip reached the other endpoint of its edge at eventTime.
+    def _onEdgeEnd(self, trip, eventTime):
         if trip.getState() != "moving" or trip.getCurrentEdge() is None:
             return
 
@@ -228,7 +405,7 @@ class DeploymentManager:
         edge = trip.getCurrentEdge()
         nextLabel = trip.getNextLabel()
         if trip.getTransport() == "motorcycle":
-            self._wearBridge(edge)
+            self._wearBridge(edge, eventTime)
 
         trip.setCurrentLabel(nextLabel)
         trip.setCurrentEdge(None)
@@ -236,24 +413,26 @@ class DeploymentManager:
         if nextLabel == trip.getTowerLabel():
             self._arrive(trip)
         else:
-            self._startNextEdge(trip)
+            self._startNextEdge(trip, eventTime)
 
-    def _onBridgeRebuilt(self, edge):
+    # The bridge is back with its original resistance; waiting trips try again.
+    def _onBridgeRebuilt(self, edge, eventTime):
         edge.setResistance(edge.getMaxResistance())
         edge.setAvailable(True)
 
         # Trips are appended in increasing id order, so this retries waiting trips deterministically.
         for trip in self._trips:
             if trip.getState() == "waiting":
-                self._startNextEdge(trip)
+                self._startNextEdge(trip, eventTime)
 
-    def _wearBridge(self, edge):
+    # A motorcycle finished crossing the bridge at eventTime.
+    def _wearBridge(self, edge, eventTime):
         resistance = edge.getResistance() - 1
         edge.setResistance(resistance)
         if resistance <= 0 and edge.getAvailable():
             edge.setAvailable(False)
             # A bridge rebuild event runs before trip arrivals at the same logical time.
-            rebuildTime = self._clock.getCurrentTime() + self._settings.getTp()
+            rebuildTime = eventTime + self._settings.getTp()
             self._eventManager.schedule(
                 time=rebuildTime,
                 priority=0,
@@ -261,29 +440,32 @@ class DeploymentManager:
                 data=edge,
             )
 
+    # A ground trip reached its tower.
     def _arrive(self, trip):
-        tower = self._findTower(trip.getTowerLabel())
-        if tower is None:
-            return
-
-        arrivingSoldiers = trip.getSoldiers()
-        reservationQueue = tower.getReservationQueue()
-        remainingReservations = []
-        for soldier in reservationQueue.getItems():
-            if soldier not in arrivingSoldiers:
-                remainingReservations.append(soldier)
-        reservationQueue.setItems(remainingReservations)
-
-        towerVertex = self._elevatedGraph.getVertexes()[trip.getTowerLabel()]
-        coordinates = towerVertex.getCoordinates()
-        for soldier in arrivingSoldiers:
-            soldier.setCoordinates(list(coordinates))
-            tower.getSoldiers().append(soldier)
-
+        self._placeSoldiers(trip.getTowerLabel(), trip.getSoldiers())
         trip.setCurrentLabel(trip.getTowerLabel())
         trip.setCurrentEdge(None)
         trip.setNextLabel(None)
         trip.setState("arrived")
+
+    # The soldiers leave the reservations of the tower at towerLabel and occupy it.
+    # reservationQueue is FIFO but trips may arrive in another order, so it is rebuilt without them.
+    def _placeSoldiers(self, towerLabel, soldiers):
+        tower = self._findTower(towerLabel)
+        if tower is None:
+            return
+
+        reservationQueue = tower.getReservationQueue()
+        remainingReservations = []
+        for soldier in reservationQueue.getItems():
+            if soldier not in soldiers:
+                remainingReservations.append(soldier)
+        reservationQueue.setItems(remainingReservations)
+
+        coordinates = self._elevatedGraph.getVertexes()[towerLabel].getCoordinates()
+        for soldier in soldiers:
+            soldier.setCoordinates(list(coordinates))
+            tower.getSoldiers().append(soldier)
 
     def _findTower(self, label):
         for tower in self._towers:
@@ -295,12 +477,16 @@ class DeploymentManager:
         return (tower.getCapacity() - len(tower.getSoldiers()) -
                 tower.getReservationQueue().size())
 
+    # Position of every soldier that has not arrived yet, interpolated on its edge or flight leg
+    # at renderTime, plus the helicopter itself (kind "helicopter") while it flies.
+    # Return a list of {"kind", "transport", "coordinates"} in map metres; the UI converts them.
     def getTravellers(self, renderTime):
         travellers = []
         vertexes = self._elevatedGraph.getVertexes()
         for trip in self._trips:
             if trip.getState() != "arrived":
-                if trip.getCurrentEdge() is None:
+                # Ground trips have nextLabel while they cross an edge; flights, while they fly a leg
+                if trip.getNextLabel() is None:
                     coordinates = vertexes[trip.getCurrentLabel()].getCoordinates()
                     currentCoordinates = [coordinates[0], coordinates[1]]
                 else:
@@ -318,6 +504,13 @@ class DeploymentManager:
                     x = startCoordinates[0] + (endCoordinates[0] - startCoordinates[0]) * progress
                     y = startCoordinates[1] + (endCoordinates[1] - startCoordinates[1]) * progress
                     currentCoordinates = [x, y]
+
+                if trip.getTransport() == "helicopter":
+                    travellers.append({
+                        "kind": "helicopter",
+                        "transport": "helicopter",
+                        "coordinates": currentCoordinates[:],
+                    })
 
                 for soldier in trip.getSoldiers():
                     travellers.append({

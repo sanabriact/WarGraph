@@ -5,6 +5,7 @@ from logic.deployment_manager import DeploymentManager
 from logic.resource_manager import ResourceManager
 from logic.settings import Settings
 from logic.tower_planner import TowerPlanner
+from models.transport.helicopter import Helicopter
 from models.soldier.artilery import Artillery
 from models.soldier.infantry import Infantry
 from models.soldier.sniper import Sniper
@@ -424,7 +425,9 @@ class GameController:
         if edge is None:
             graph.insertEdge(Edge(labels=(origin, destination), resistance=resistance, times=times, length=length))
         else:
+            # The rebuilt bridge goes back to the resistance typed here
             edge.setResistance(resistance)
+            edge.setMaxResistance(resistance)
             edge.setLength(length)
             edge.setTimes(times)
 
@@ -478,6 +481,11 @@ class GameController:
             clock=self._clock,
             settings=self._settings,
             baseLabel=baseLabel,
+            helicopter=Helicopter(
+                velocity=self._settings.getHelicopterSpeed(),
+                cost=self._settings.getHelicopterCost(),
+                remainingUses=self._settings.getHn(),
+            ),
         )
         self._editMode = "finished"
         self._phase = "deploy"
@@ -547,6 +555,8 @@ class GameController:
         self._errorMessage = ""
         return True
 
+    # Send the soldiers at inventoryIndexes to towerLabel with transport ("feet", "motorcycle"
+    # or "helicopter"). Return True, or False with errorMessage and nothing changed.
     def orderTransport(self, inventoryIndexes, towerLabel, transport):
         if self._phase != "deploy" or self._deploymentManager is None:
             self._errorMessage = "Los traslados solo se pueden ordenar durante el despliegue."
