@@ -11,7 +11,7 @@ class PanelRenderer:
         self._smallFont = smallFont   # planning message and prices
         # Name shown for each soldier kind
         self._kindNames = {"infantry": "Infantería", "sniper": "Francotirador", "artillery": "Artillero"}
-        self._icons = {}              # kind -> large sprite ; "coin" -> coin of the budget ; "tower" -> planning message
+        self._icons = {}              # kind -> large sprite ; "coin" -> coin of the budget
         self._smallIcons = {}         # kind -> small sprite (shop and inventory) ; "coin" -> coin of the prices
         self._buildIcons()
 
@@ -78,8 +78,8 @@ class PanelRenderer:
         if errorMessage:
             self._drawText(screen, panel, errorMessage, 550, (255, 152, 143))
 
-    # Card at the top of the map with the result of the tower planning: header with the
-    # number of towers, one chip per S(p) round and the colour legend of the map.
+    # Card at the top of the map with the result of the tower planning: only the colour legend
+    # of the map, or a warning when no tower was chosen.
     def drawPlanning(self, screen, mapArea, planner):
         width = min(mapArea.width - 32, 760)
         left = mapArea.centerx - width // 2
@@ -103,58 +103,24 @@ class PanelRenderer:
                 y += self._smallFont.get_linesize()
             return
 
-        # Chips of the rounds, placed left to right and wrapped to the width of the card
-        chips = []
-        number = 1
-        for result in planner.getRounds():
-            label = f"{result['label']}   S {result['score']:.2f}   C {result['coverage']:.1f} m   DT {result['treeTime']:.1f} s"
-            chips.append((str(number), self._smallFont.render(label, True, (236, 232, 222))))
-            number += 1
-
-        chipHeight = 22
-        positions = []
-        x = 0
-        y = 0
-        for _, surface in chips:
-            chipWidth = 30 + surface.get_width() + 10
-            if x > 0 and x + chipWidth > width - 2 * padding:
-                x = 0
-                y += chipHeight + 6
-            positions.append((x, y, chipWidth))
-            x += chipWidth + 8
-        chipsHeight = y + chipHeight
-
-        box = pygame.Rect(left, mapArea.top + 10, width, padding + 30 + 10 + chipsHeight + 10 + 18 + padding)
-        self._drawCard(screen, box, (222, 190, 125))
-
-        # Header: tower image, title and how many towers were chosen
-        top = box.top + padding
-        screen.blit(self._icons["tower"], (box.left + padding, top + 2))
-        title = self._textFont.render("Plan de torres", True, (248, 237, 208))
-        screen.blit(title, (box.left + padding + 28, top + 3))
-        count = self._smallFont.render(f"{len(towerLabels)} de máx. {planner.getMaxTowers():g} torres", True, (190, 186, 178))
-        screen.blit(count, (box.left + padding + 36 + title.get_width(), top + 7))
-
-        # Rounds of S(p)
-        pygame.draw.line(screen, (70, 66, 86), (box.left + padding, top + 34), (box.right - padding, top + 34))
-        chipsTop = top + 40
-        for (badge, surface), (x, y, chipWidth) in zip(chips, positions):
-            chip = pygame.Rect(box.left + padding + x, chipsTop + y, chipWidth, chipHeight)
-            pygame.draw.rect(screen, (48, 45, 66), chip, border_radius=11)
-            pygame.draw.circle(screen, (246, 198, 98), (chip.left + 11, chip.centery), 8)
-            badgeText = self._smallFont.render(badge, True, (40, 32, 20))
-            screen.blit(badgeText, badgeText.get_rect(center=(chip.left + 11, chip.centery + 1)))
-            screen.blit(surface, (chip.left + 26, chip.top + 3))
-
-        # Legend of the map colours
-        y = chipsTop + chipsHeight + 10
-        x = box.left + padding
+        # Legend of the map colours; the card is as wide as its content and centred on the map
         legend = (
             ("line", (235, 35, 45), f"Árbol TE ({len(planner.getSupplyTree())} aristas)"),
             ("line", (176, 102, 255), f"Vigilados {planner.getTotalCoverage():.1f} de {planner.getTotalLength():.1f} m"),
             ("circle", (132, 214, 227), "Radio RV"),
             ("dot", (245, 240, 225), "Punto medio"),
         )
+        legendWidth = 0
+        for _, _, description in legend:
+            legendWidth += 24 + self._smallFont.size(description)[0] + 18
+        legendWidth -= 18
+
+        box = pygame.Rect(0, mapArea.top + 10, legendWidth + 2 * padding, 18 + 2 * padding)
+        box.centerx = mapArea.centerx
+        self._drawCard(screen, box, (222, 190, 125))
+
+        y = box.top + padding
+        x = box.left + padding
         for shape, color, description in legend:
             if shape == "line":
                 pygame.draw.line(screen, color, (x, y + 8), (x + 18, y + 8), 4)
@@ -356,9 +322,6 @@ class PanelRenderer:
         self._smallIcons["coin"] = self._makeCoin(12)
         self._smallIcons["helicopter"] = self._fromPixels(self._helicopterPixels(), palette, 2)   # 24 x 16
 
-        towerPalette = {"R": (226, 84, 62), "S": (176, 166, 152), "K": (44, 37, 40)}
-        self._icons["tower"] = self._fromPixels(self._towerPixels(), towerPalette, 2)   # 18 x 22
-
     # One square of pixelSize for every character of rows that is in palette ("." is transparent).
     def _fromPixels(self, rows, palette, pixelSize):
         sprite = pygame.Surface((len(rows[0]) * pixelSize, len(rows) * pixelSize), pygame.SRCALPHA)
@@ -415,22 +378,6 @@ class PanelRenderer:
             "..HHH..HHH..",
             "..LLL..LLL..",
             "..LLL..LLL..",
-        ]
-
-    # Stone tower with a red top, for the planning message.
-    def _towerPixels(self):
-        return [
-            "R.R.R.R.R",
-            "RRRRRRRRR",
-            ".SSSSSSS.",
-            ".SSKSKSS.",
-            ".SSSSSSS.",
-            "..SSSSS..",
-            "..SKSKS..",
-            "..SSSSS..",
-            "..SSKSS..",
-            ".SSSKSSS.",
-            "SSSSSSSSS",
         ]
 
     # Rotor, cabin with window, tail and landing skids.
