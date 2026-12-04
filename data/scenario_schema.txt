@@ -5,7 +5,8 @@
         { "config_angle": 0 <= number <= 360 },
         { "config_helicopter_uses": number >= 0 },
         { "config_evading_damage_time": number >= 0 },
-        { "config_bridges_reconstruction_time": number > 0 }
+        { "config_bridges_reconstruction_time": number > 0 },
+        { "config_towers_height: number >= 10 }
     ],
     "graphs": [
         {
