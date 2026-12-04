@@ -227,12 +227,83 @@ class MapRenderer:
             if selectedTower == label and layer == "ELEVATED":
                 pygame.draw.circle(screen, (246, 198, 98), positions[label], 15, width=3)
 
-    def drawConvoy(self, screen, coordinates, scale):
+    # Route the convoy chose at its last intersection: from its position to the exit of the maze.
+    def drawConvoyRoute(self, screen, routeCoordinates, scale):
+        if len(routeCoordinates) < 2:
+            return
+
+        points = []
+        for coordinates in routeCoordinates:
+            points.append(self.toScreen(coordinates, scale))
+        pygame.draw.lines(screen, (255, 140, 66), False, points, 5)
+
+    # Convoy as a pin over its position: a plate with one sprite per live machine kind (facing the
+    # direction of the corridor), the number of machines of each kind and the resistance bar.
+    def drawConvoy(self, screen, coordinates, scale, formation, icons):
         x, y = self.toScreen(coordinates, scale)
-        color = (255, 179, 104)
-        pygame.draw.circle(screen, color, (x, y), 12, width=3)
-        label = self._parts["font"].render("Convoy", True, color, (49, 39, 31))
-        screen.blit(label, label.get_rect(midtop=(x, y + 13)))
+
+        # Sprites of the kinds that still have live machines
+        items = []
+        for kind in ("tank", "truck", "robot"):
+            count = formation["counts"][kind]
+            if count > 0:
+                sprite = icons[kind]
+                if formation["facingLeft"]:
+                    sprite = pygame.transform.flip(sprite, True, False)
+                items.append((sprite, count))
+
+        # Exact position on the corridor: shadow and a red ring
+        shadow = pygame.Surface((30, 12), pygame.SRCALPHA)
+        pygame.draw.ellipse(shadow, (0, 0, 0, 90), shadow.get_rect())
+        screen.blit(shadow, shadow.get_rect(center=(x, y + 2)))
+        pygame.draw.circle(screen, (236, 64, 52), (x, y), 6)
+        pygame.draw.circle(screen, (255, 220, 210), (x, y), 6, width=2)
+        if not items:
+            return
+
+        # Plate size: sprites side by side, aligned at the bottom, with their count under them
+        gap = 6
+        padding = 6
+        spritesWidth = 0
+        spritesHeight = 0
+        for sprite, count in items:
+            spritesWidth += sprite.get_width()
+            if sprite.get_height() > spritesHeight:
+                spritesHeight = sprite.get_height()
+        spritesWidth += gap * (len(items) - 1)
+        plateWidth = spritesWidth + 2 * padding
+        plateHeight = spritesHeight + 34
+        plate = pygame.Rect(0, 0, plateWidth, plateHeight)
+        plate.midbottom = (x, y - 12)
+
+        # Pointer from the plate to the position, then the plate
+        pygame.draw.polygon(screen, (236, 64, 52), [(x - 6, plate.bottom - 1), (x + 6, plate.bottom - 1), (x, y - 6)])
+        background = pygame.Surface(plate.size, pygame.SRCALPHA)
+        pygame.draw.rect(background, (40, 26, 28, 225), background.get_rect(), border_radius=7)
+        screen.blit(background, plate.topleft)
+        pygame.draw.rect(screen, (236, 64, 52), plate, width=2, border_radius=7)
+
+        font = self._parts["font"]
+        spriteBottom = plate.top + padding + spritesHeight
+        left = plate.left + padding
+        for sprite, count in items:
+            screen.blit(sprite, sprite.get_rect(bottomleft=(left, spriteBottom)))
+            text = font.render("x" + str(count), True, (255, 230, 220))
+            screen.blit(text, text.get_rect(midtop=(left + sprite.get_width() // 2, spriteBottom + 1)))
+            left += sprite.get_width() + gap
+
+        # Resistance of the whole convoy
+        bar = pygame.Rect(plate.left + padding, plate.bottom - 9, plate.width - 2 * padding, 4)
+        fraction = 0
+        if formation["maxResistance"] > 0:
+            fraction = formation["resistance"] / formation["maxResistance"]
+        color = (120, 200, 90)
+        if fraction <= 0.25:
+            color = (226, 72, 60)
+        elif fraction <= 0.5:
+            color = (240, 190, 70)
+        pygame.draw.rect(screen, (20, 14, 16), bar)
+        pygame.draw.rect(screen, color, (bar.left, bar.top, round(bar.width * fraction), bar.height))
 
     def drawTravellers(self, screen, travellers, scale, icons):
         for index in range(len(travellers)):

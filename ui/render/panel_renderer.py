@@ -235,7 +235,9 @@ class PanelRenderer:
             self._drawText(screen, panel, errorMessage, max(y + 6, 640), (255, 152, 143), self._smallFont)
 
     # Draw tower status and each soldier's effective range during the match.
-    def drawMatch(self, screen, panel, elapsedTime, towers, errorMessage, convoyCounts=None):
+    # convoyDecision: why the convoy chose its last corridor (the UI must explain route changes).
+    # convoyFormation: live machines of each kind and resistance of the convoy (ConvoyManager.getFormation).
+    def drawMatch(self, screen, panel, elapsedTime, towers, errorMessage, convoyFormation=None, convoyDecision=""):
         screen.fill((30, 28, 42), panel)
         x = panel.left + 16
         screen.blit(self._titleFont.render("Partida", True, (248, 237, 208)), (x, 20))
@@ -248,10 +250,10 @@ class PanelRenderer:
         oldClip = screen.get_clip()
         screen.set_clip(panel)
         y = 108
-        if convoyCounts is not None:
-            convoyText = (f"Convoy · Tanques: {convoyCounts['tanks']} · Camiones: {convoyCounts['trucks']}"
-                          f" · Robots: {convoyCounts['robots']}")
-            y = self._drawText(screen, panel, convoyText, 100, font=self._smallFont) + 12
+        if convoyFormation is not None:
+            y = self._drawConvoyCard(screen, pygame.Rect(x, 100, panel.width - 32, 112), convoyFormation) + 10
+        if convoyDecision:
+            y = self._drawText(screen, panel, convoyDecision, y, (255, 179, 104), self._smallFont) + 12
         for tower in towers:
             soldiers = tower.getSoldiers()
             cardHeight = 38 + len(soldiers) * 22
@@ -278,6 +280,51 @@ class PanelRenderer:
         screen.set_clip(oldClip)
         if errorMessage:
             self._drawText(screen, panel, errorMessage, 640, (255, 152, 143), self._smallFont)
+
+    # Card of the enemy convoy: one column per machine kind with its sprite and live count, and the
+    # bar of the total resistance. Return the y under the card.
+    def _drawConvoyCard(self, screen, card, formation):
+        pygame.draw.rect(screen, (52, 34, 36), card, border_radius=8)
+        pygame.draw.rect(screen, (236, 64, 52), card, width=1, border_radius=8)
+        screen.blit(self._smallFont.render("Convoy enemigo", True, (255, 196, 186)), (card.left + 8, card.top + 5))
+
+        # Columns: sprites aligned at the bottom, count under each one
+        kindNames = {"tank": "Tanques", "truck": "Camiones", "robot": "Robots"}
+        columnWidth = card.width // 3
+        spriteBottom = card.top + 48
+        index = 0
+        for kind in ("tank", "truck", "robot"):
+            centerX = card.left + columnWidth * index + columnWidth // 2
+            sprite = self._smallIcons[kind]
+            count = formation["counts"][kind]
+            if count == 0:
+                sprite = sprite.copy()
+                sprite.set_alpha(70)
+            screen.blit(sprite, sprite.get_rect(midbottom=(centerX, spriteBottom)))
+
+            # Live count, then the name of the kind in a dimmer colour
+            countText = self._smallFont.render("x" + str(count), True, (255, 230, 220))
+            screen.blit(countText, countText.get_rect(midtop=(centerX, spriteBottom + 3)))
+            nameText = self._smallFont.render(kindNames[kind], True, (176, 160, 156))
+            screen.blit(nameText, nameText.get_rect(midtop=(centerX, spriteBottom + 19)))
+            index += 1
+
+        # Resistance of the whole convoy: green, then yellow and red as it gets damaged
+        bar = pygame.Rect(card.left + 8, card.bottom - 15, card.width - 16, 8)
+        fraction = 0
+        if formation["maxResistance"] > 0:
+            fraction = formation["resistance"] / formation["maxResistance"]
+        color = (120, 200, 90)
+        if fraction <= 0.25:
+            color = (226, 72, 60)
+        elif fraction <= 0.5:
+            color = (240, 190, 70)
+        pygame.draw.rect(screen, (30, 22, 24), bar, border_radius=4)
+        filled = pygame.Rect(bar.left, bar.top, round(bar.width * fraction), bar.height)
+        if filled.width > 0:
+            pygame.draw.rect(screen, color, filled, border_radius=4)
+
+        return card.bottom
 
     # Draw message wrapped to the width of the panel; return the y under the last line.
     def _drawText(self, screen, panel, message, y, color=(224, 221, 215), font=None):
@@ -325,6 +372,21 @@ class PanelRenderer:
         self._icons["coin"] = self._makeCoin(22)
         self._smallIcons["coin"] = self._makeCoin(12)
         self._smallIcons["helicopter"] = self._fromPixels(self._helicopterPixels(), palette, 2)   # 24 x 16
+
+        # Enemy machines: grey steel with red sensors, so they do not look like the green soldiers
+        machinePalette = {
+            "K": (30, 28, 32), "M": (148, 152, 160), "m": (92, 96, 106), "L": (196, 200, 206),
+            "R": (236, 64, 52), "r": (150, 48, 40), "T": (62, 62, 70), "Y": (246, 198, 98),
+            "N": (88, 78, 66), "n": (126, 112, 92), "C": (90, 170, 210),
+        }
+        machineSprites = {
+            "tank": self._tankPixels(),
+            "truck": self._truckPixels(),
+            "robot": self._robotPixels(),
+        }
+        for kind, rows in machineSprites.items():
+            self._icons[kind] = self._fromPixels(rows, machinePalette, 3)
+            self._smallIcons[kind] = self._fromPixels(rows, machinePalette, 2)   # tank and truck 32 x 20, robot 20 x 24
 
     # One square of pixelSize for every character of rows that is in palette ("." is transparent).
     def _fromPixels(self, rows, palette, pixelSize):
@@ -395,6 +457,53 @@ class PanelRenderer:
             "..GGGGG.....",
             "...D...D....",
             ".DDDDDDDD...",
+        ]
+
+    # Tank facing right: turret with a red sensor, long cannon, armoured hull and treads.
+    def _tankPixels(self):
+        return [
+            "......mmmm......",
+            ".....mLMMMm.....",
+            ".....MRMMMMMMMMM",
+            ".....mMMMMm..mmm",
+            "..mmmmmmmmmmmm..",
+            ".mLMMMMMMMMMMMm.",
+            ".mMrrrrrrrrrrMm.",
+            "KKKKKKKKKKKKKKKK",
+            "KTMTMTMTMTMTMTMK",
+            ".KKKKKKKKKKKKKK.",
+        ]
+
+    # Supply truck facing right: canvas cargo box, cab with window and headlight, two wheels.
+    def _truckPixels(self):
+        return [
+            "NNNNNNNNNN......",
+            "NnnnnnnnnN......",
+            "NnNnNnNnnN.mMMm.",
+            "NnnnnnnnnN.MCCMm",
+            "NnnnnnnnnN.MCCMM",
+            "NNNNNNNNNNmMMMMY",
+            "mmmmmmmmmmmmmmmm",
+            "..KKK.....KKK...",
+            ".KMmMK...KMmMK..",
+            "..KKK.....KKK...",
+        ]
+
+    # Robot soldier: square head with a red visor, armoured chest with a yellow core, arms and legs.
+    def _robotPixels(self):
+        return [
+            "....mm....",
+            "..mMMMMm..",
+            "..MRRRRM..",
+            "..mMMMMm..",
+            "....mm....",
+            ".mLMMMMMm.",
+            "mM.MYYM.Mm",
+            "mM.MMMM.Mm",
+            "...mMMm...",
+            "..MM..MM..",
+            "..MM..MM..",
+            ".KKK..KKK.",
         ]
 
     # Cannon on a wooden carriage with two wheels.

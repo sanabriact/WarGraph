@@ -246,6 +246,9 @@ class Game:
                 Button("back", "Cancelar", (dialog.centerx - 170, dialog.bottom - 62, 160, 44)),
                 Button("saveEdge", "Guardar", (dialog.centerx + 10, dialog.bottom - 62, 160, 44)),
             ],
+            "result": [
+                Button("backToStart", "Volver al inicio", (x, 450, width, height)),
+            ],
         }
 
     def _createSettingsInputs(self):
@@ -282,6 +285,9 @@ class Game:
                 self._orchestrator.update(realDelta)
                 if self._currentScreen == "loading" and self._orchestrator.getPhase() != "loading":
                     self._currentScreen = "game"
+                # The match ended during this update: show its result
+                if self._currentScreen == "game" and self._orchestrator.getPhase() == "finished":
+                    self._currentScreen = "result"
                 self._draw()
                 await asyncio.sleep(0)
         finally:
@@ -515,6 +521,12 @@ class Game:
             self._orchestrator.setErrorMessage("")
             self._currentScreen = "game"
 
+        elif self._currentScreen == "result":
+            # A new game starts from the menu; loading a map resets the previous match
+            if buttonId == "backToStart":
+                self._orchestrator.setErrorMessage("")
+                self._currentScreen = "start"
+
     # Show the settings screen with the current values of Settings (the default ones the first time).
     def _openSettings(self, values):
         for numberInput in self._settingsInputs:
@@ -542,6 +554,8 @@ class Game:
             self._drawTitle("WarGraph")
         elif self._currentScreen == "loading":
             self._drawLoading()
+        elif self._currentScreen == "result":
+            self._drawResult()
         elif self._currentScreen == "newGame":
             self._drawTitle("Nueva Partida")
             errorMessage = self._orchestrator.getErrorMessage()
@@ -581,6 +595,37 @@ class Game:
                 color = (246, 198, 98)
             pygame.draw.circle(self._screen, color, (centerX + (index - 1) * 22, centerY + 18), 6)
 
+    # Result of the match. For now the only result is "defeat": a live machine reached the exit.
+    def _drawResult(self):
+        self._screen.fill((38, 18, 20))
+        centerX = self._dimensions[0] // 2
+
+        if self._orchestrator.getMatchResult() == "defeat":
+            title = self._titleFont.render("DERROTA", True, (235, 82, 72))
+            self._screen.blit(title, title.get_rect(center=(centerX, 200)))
+
+            convoyManager = self._orchestrator.getConvoyManager()
+            reason = "Una máquina del convoy llegó a la salida " + convoyManager.getExitLabel() + "."
+
+            # Machines that were still alive when the convoy reached the exit
+            machines = convoyManager.getConvoy().getMachines()
+            aliveMachines = 0
+            for machine in machines:
+                if machine.getResistance() > 0:
+                    aliveMachines += 1
+
+            elapsedTime = self._orchestrator.getElapsedMatchTime()
+            timeText = str(int(elapsedTime // 60)).zfill(2) + ":" + str(int(elapsedTime % 60)).zfill(2)
+
+            lines = [
+                reason,
+                "Tiempo de partida: " + timeText,
+                "Máquinas vivas: " + str(aliveMachines) + " de " + str(len(machines)),
+            ]
+            for index in range(len(lines)):
+                text = self._messageFont.render(lines[index], True, (240, 220, 210))
+                self._screen.blit(text, text.get_rect(center=(centerX, 280 + index * 40)))
+
     def _drawEdgeDialog(self):
         dialog = self._edgeDialogRect()
         pygame.draw.rect(self._screen, (38, 36, 48), dialog, border_radius=8)
@@ -619,9 +664,17 @@ class Game:
             scale,
             self._panelRenderer.getSmallIcons(),
         )
-        convoy = self._orchestrator.getConvoy()
-        if convoy is not None:
-            renderer.drawConvoy(self._screen, convoy.getCurrentVertex().getCoordinates(), scale)
+        # Convoy moving along its corridor, over the route it chose at the last intersection
+        convoyPosition = self._orchestrator.getConvoyPosition()
+        if convoyPosition is not None:
+            renderer.drawConvoyRoute(self._screen, self._orchestrator.getConvoyRouteCoordinates(), scale)
+            renderer.drawConvoy(
+                self._screen,
+                convoyPosition,
+                scale,
+                formation=self._orchestrator.getConvoyFormation(),
+                icons=self._panelRenderer.getSmallIcons(),
+            )
         if self._dragStart is not None and self._dragStart[1] is not None:
             graph = self._orchestrator.getGraph()[self._orchestrator.getEditMode()]
             node = graph.getVertexes()[self._dragStart[1]]
@@ -639,14 +692,15 @@ class Game:
         # After the editor: the planning result as a small message over the map and the shop on the right
         if self._orchestrator.getPhase() == "edit":
             self._panelRenderer.drawEditor(self._screen, panel, self._orchestrator.getEditMode(), errorMessage)
-        elif self._orchestrator.getPhase() == "playing":
+        elif self._orchestrator.getPhase() == "playing" or self._orchestrator.getPhase() == "finished":
             self._panelRenderer.drawMatch(
                 self._screen,
                 panel,
                 self._orchestrator.getElapsedMatchTime(),
                 self._orchestrator.getTowers(),
                 errorMessage,
-                convoyCounts=self._orchestrator.getConvoyCounts(),
+                convoyFormation=self._orchestrator.getConvoyFormation(),
+                convoyDecision=self._orchestrator.getConvoyDecision(),
             )
         else:
             self._panelRenderer.drawPlanning(self._screen, area, self._orchestrator.getTowerPlanner())

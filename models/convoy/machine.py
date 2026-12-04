@@ -1,10 +1,17 @@
 class Machine:
-    def __init__(self, machineId, maxResistance, reward):
+    def __init__(self, kind, machineId, maxResistance, reward):
+        self._kind = kind                    # "tank", "truck" or "robot", given by each subclass
         self._machineId = machineId          # unique identity of the machine
         self._maxResistance = maxResistance  # HP at the start
         self._resistance = maxResistance     # current HP
         self._reward = reward                # money given when destroyed
         self._rewardGiven = False            # reward is paid only once
+
+    def getKind(self):
+        return self._kind
+
+    def setKind(self, kind):
+        self._kind = kind
 
     def getMachineId(self):
         return self._machineId

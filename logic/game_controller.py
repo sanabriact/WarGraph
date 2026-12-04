@@ -2,7 +2,9 @@ import asyncio
 from math import dist, isfinite
 
 from logic.persistence import Persistence
+from logic.convoy_manager import ConvoyManager
 from logic.deployment_manager import DeploymentManager
+from logic.event_manager import EventManager
 from logic.resource_manager import ResourceManager
 from logic.settings import Settings
 from logic.tower_planner import TowerPlanner
@@ -33,11 +35,14 @@ class GameController:
         self._aiOrchestrator = aiOrchestrator    # "Generar con IA" flow (logic.ai_orchestrator.AIOrchestrator)
         self._scenario = None                    # dictionary of the last valid scenario (AI or JSON)
         self._editMode = "select"
-        self._phase = "edit"                     # edit -> deploy -> loading -> playing
+        self._phase = "edit"                     # edit -> deploy -> loading -> playing -> finished
         self._towerPlanner = None                # result of the tower planning (logic.tower_planner.TowerPlanner)
         self._deploymentManager = None            # ground trips and bridge events during deployment
         self._errorMessage = ""                  # why the last scenario or settings failed, "" if they did not
         self._matchStartTime = None               # logical clock time when the match starts
+        self._convoyManager = None               # movement of the convoy during the match
+        self._matchResult = ""                   # "" while the match goes on, "defeat" when it is lost
+        self._matchEndTime = None                # logical time when the match ended
         # Configurable values of the game, starting with the default ones
         self._settings = Settings(
             dimensions=[1280, 720], k=5, do=60, theta=90, hn=3, alpha=10, tp=30,
@@ -148,9 +153,30 @@ class GameController:
     def setMatchStartTime(self, matchStartTime):
         self._matchStartTime = matchStartTime
 
+    def getConvoyManager(self):
+        return self._convoyManager
+
+    def setConvoyManager(self, convoyManager):
+        self._convoyManager = convoyManager
+
+    def getMatchResult(self):
+        return self._matchResult
+
+    def setMatchResult(self, matchResult):
+        self._matchResult = matchResult
+
+    def getMatchEndTime(self):
+        return self._matchEndTime
+
+    def setMatchEndTime(self, matchEndTime):
+        self._matchEndTime = matchEndTime
+
+    # Seconds of match: until now, or until the end once the match is over.
     def getElapsedMatchTime(self):
         if self._matchStartTime is None:
             return 0
+        if self._matchEndTime is not None:
+            return self._matchEndTime - self._matchStartTime
         return self._clock.getCurrentTime() - self._matchStartTime
 
     # Turn real time into fixed logical ticks and process the due simulation events.
@@ -159,19 +185,35 @@ class GameController:
         if self._convoyRequest is not None and self._convoyRequest.done():
             self._receiveConvoy()
 
-        if self._clock.getStopped():
+        # When the match is over the updates stop (section 11)
+        if self._clock.getStopped() or self._phase == "finished":
             return
+
         accumulator = self._clock.getAccumulator() + realDelta * self._clock.getScale()
         fixedStep = self._clock.getFixedStep()
-        while accumulator >= fixedStep:
+        while accumulator >= fixedStep and self._phase != "finished":
             accumulator = round(accumulator - fixedStep, 10)
             # Round fixed-step time so floating-point drift does not delay due events.
             nextTime = round(self._clock.getCurrentTime() + fixedStep, 10)
             self._clock.setCurrentTime(nextTime)
+
+            # Each manager handles its own event types and ignores the rest
             for event in self._eventManager.popDueEvents(self._clock.getCurrentTime()):
                 if self._deploymentManager is not None:
                     self._deploymentManager.handleEvent(event)
+                if self._convoyManager is not None:
+                    self._convoyManager.handleEvent(event)
+                    if self._convoyManager.getExitReached():
+                        self._finishMatch("defeat", self._convoyManager.getExitTime())
+                        break
+
         self._clock.setAccumulator(accumulator)
+
+    # End the match with result at the logical time endTime.
+    def _finishMatch(self, result, endTime):
+        self._phase = "finished"
+        self._matchResult = result
+        self._matchEndTime = endTime
 
     
     # --------- Commands called by the UI from the "newGame" screen ----------
@@ -276,6 +318,11 @@ class GameController:
         self._editMode = "select"
         self._phase = "edit"
         self._matchStartTime = None
+        self._matchEndTime = None
+        self._matchResult = ""
+        self._convoyManager = None
+        # Events of a previous game (flights, bridges, convoy) must not reach the new managers
+        self._eventManager = EventManager()
         if self._convoyRequest is not None:
             self._convoyRequest.cancel()
             self._convoyRequest = None
@@ -702,9 +749,25 @@ class GameController:
         if self._scenario is not None:
             self._scenario["convoy"] = counts
 
+        exitLabel = None
+        for vertex in self._graph["MAZE"].getVertexes().values():
+            if vertex.getType() == "OUT":
+                exitLabel = vertex.getLabel()
+
+        self._convoyManager = ConvoyManager(
+            mazeGraph=self._graph["MAZE"],
+            elevatedGraph=self._graph["ELEVATED"],
+            towers=self._towers,
+            convoy=convoy,
+            eventManager=self._eventManager,
+            settings=self._settings,
+            exitLabel=exitLabel,
+        )
+
         # The 300 s limit counts from here, not from the click: the wait for Groq is not match time
         self._phase = "playing"
         self._matchStartTime = self._clock.getCurrentTime()
+        self._convoyManager.start(self._matchStartTime)
 
     # A tower is full when occupants and reserved places reach its capacity.
     def isTowerFull(self, towerLabel):
@@ -713,6 +776,33 @@ class GameController:
                 occupied = len(tower.getSoldiers()) + tower.getReservationQueue().size()
                 return occupied >= tower.getCapacity()
         return False
+
+    # Convoy position and remaining route for drawing, or None before the match.
+    def getConvoyPosition(self):
+        if self._convoyManager is None:
+            return None
+
+        renderTime = self._clock.getCurrentTime() + self._clock.getAccumulator()
+        return self._convoyManager.getConvoyPosition(renderTime)
+
+    def getConvoyRouteCoordinates(self):
+        if self._convoyManager is None:
+            return []
+
+        renderTime = self._clock.getCurrentTime() + self._clock.getAccumulator()
+        return self._convoyManager.getRouteCoordinates(renderTime)
+
+    # Live machines of each kind, resistance and direction of the convoy, or None before the match.
+    def getConvoyFormation(self):
+        if self._convoyManager is None:
+            return None
+        return self._convoyManager.getFormation()
+
+    # Why the convoy chose its last corridor, "" before the match.
+    def getConvoyDecision(self):
+        if self._convoyManager is None:
+            return ""
+        return self._convoyManager.getLastDecision()
 
     def getTravellers(self):
         if self._deploymentManager is None:

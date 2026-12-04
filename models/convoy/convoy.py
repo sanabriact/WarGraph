@@ -1,11 +1,13 @@
 class Convoy:
+    # Compact formation (section 6 of the statement): every live machine shares the position and the route.
     def __init__(self, machines, startVertex):
         self._machines = machines            # list of Machine
         self._currentVertex = startVertex    # GM vertex where the convoy is (or last left)
         self._previousVertex = None          # needed for the "no immediate backtrack" rule
         self._currentCorridor = None         # GM edge being traversed, None at a vertex
-        self._corridorProgress = 0.0         # 0.0 to 1.0 along the current corridor
-        self._route = []                     # last computed route (list of GM vertices)
+        self._corridorStartTime = 0          # logical time when it entered the current corridor
+        self._corridorDuration = 0           # t(e) = length / velocity of the current corridor, in seconds
+        self._route = []                     # labels of the last chosen route, from the current vertex to the exit
 
     def getMachines(self):
         return self._machines
@@ -31,11 +33,17 @@ class Convoy:
     def setCurrentCorridor(self, currentCorridor):
         self._currentCorridor = currentCorridor
 
-    def getCorridorProgress(self):
-        return self._corridorProgress
+    def getCorridorStartTime(self):
+        return self._corridorStartTime
 
-    def setCorridorProgress(self, corridorProgress):
-        self._corridorProgress = corridorProgress
+    def setCorridorStartTime(self, corridorStartTime):
+        self._corridorStartTime = corridorStartTime
+
+    def getCorridorDuration(self):
+        return self._corridorDuration
+
+    def setCorridorDuration(self, corridorDuration):
+        self._corridorDuration = corridorDuration
 
     def getRoute(self):
         return self._route

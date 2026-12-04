@@ -114,8 +114,11 @@ class Graph:
 
     # Return (distances, path): distances maps each label to (previous label, distance)
     # and path is the list of labels of the shortest path, or [] if endLabel cannot be reached.
+    # With endLabel None it does not stop early: every distance is final and the path is [].
     def dijkstra(self, startLabel, endLabel, weightKey="length"):
-        if startLabel not in self._vertexes or endLabel not in self._vertexes:
+        if startLabel not in self._vertexes:
+            raise ValueError("Start and end labels must exist in the graph")
+        if endLabel is not None and endLabel not in self._vertexes:
             raise ValueError("Start and end labels must exist in the graph")
 
         distances = {label: (None, float("inf")) for label in self._vertexes}
@@ -143,6 +146,9 @@ class Graph:
                                 distances[nextLabel] = (currentLabel, candidateDistance)
                                 heapq.heappush(queue, (candidateDistance, order, nextLabel))
                                 order += 1
+
+        if endLabel is None:
+            return distances, []
 
         if distances[endLabel][1] == float("inf"):
             return distances, []
@@ -175,10 +181,13 @@ class Graph:
             return secondLabel
         return firstLabel
 
-    # Weight of the edge: "length", "resistance", "danger" or a transport of times ("feet", "motorcycle").
+    # Weight of the edge: "length", "resistance", "danger", "convoyWeight" (w(e) of a maze corridor)
+    # or a transport of times ("feet", "motorcycle").
     def _getEdgeWeight(self, edge, weightKey):
         if weightKey == "length":
             return edge.getLength()
+        if weightKey == "convoyWeight":
+            return edge.getConvoyWeight()
         if weightKey == "resistance":
             return edge.getResistance()
         if weightKey == "danger":

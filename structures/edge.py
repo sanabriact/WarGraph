@@ -8,6 +8,7 @@ class Edge:
         self._maxResistance = resistance # resistance restored when an elevated bridge is rebuilt
         self._times = times              # transport -> seconds to cross it, e.g. {"feet": 12, "motorcycle": 5}
         self._danger = 0                 # P(e), updated during the game
+        self._convoyWeight = 0           # maze corridors only: w(e) = t(e) + alpha * P(e), route weight of the convoy
         self._length = length
         self._velocity = velocity        # maze corridors only: metres per second allowed
 
@@ -46,6 +47,12 @@ class Edge:
 
     def setDanger(self, danger):
         self._danger = danger
+
+    def getConvoyWeight(self):
+        return self._convoyWeight
+
+    def setConvoyWeight(self, convoyWeight):
+        self._convoyWeight = convoyWeight
 
     def getLength(self):
         return self._length
