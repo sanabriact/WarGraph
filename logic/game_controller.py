@@ -1,7 +1,13 @@
 from math import dist, isfinite
 
 from logic.persistence import Persistence
+from logic.resource_manager import ResourceManager
 from logic.settings import Settings
+from logic.tower_planner import TowerPlanner
+from models.soldier.artilery import Artillery
+from models.soldier.infantry import Infantry
+from models.soldier.sniper import Sniper
+from models.tower.tower import Tower
 from structures.edge import Edge
 from structures.graph import Graph
 from structures.vertex import Vertex
@@ -18,9 +24,15 @@ class GameController:
         self._aiOrchestrator = aiOrchestrator    # "Generar con IA" flow (logic.ai_orchestrator.AIOrchestrator)
         self._scenario = None                    # dictionary of the last valid scenario (AI or JSON)
         self._editMode = "select"
+        self._phase = "edit"                     # "edit" (map editor) -> "deploy" (towers planned) -> "playing"
+        self._towerPlanner = None                # result of the tower planning (logic.tower_planner.TowerPlanner)
         self._errorMessage = ""                  # why the last scenario or settings failed, "" if they did not
         # Configurable values of the game, starting with the default ones
-        self._settings = Settings(dimensions=[1280, 720], k=5, do=60, theta=90, hn=3, alpha=10, tp=30)
+        self._settings = Settings(
+            dimensions=[1280, 720], k=5, do=60, theta=90, hn=3, alpha=10, tp=30,
+            budget=3000, beta=0.1, helicopterCost=200, helicopterSpeed=10,
+            towerHeight=10, watchRadius=10, corridorVelocity=5,
+        )
 
     # Getters and setters
     def getClock(self):
@@ -52,6 +64,18 @@ class GameController:
 
     def setEditMode(self, editMode):
         self._editMode = editMode
+
+    def getPhase(self):
+        return self._phase
+
+    def setPhase(self, phase):
+        self._phase = phase
+
+    def getTowerPlanner(self):
+        return self._towerPlanner
+
+    def setTowerPlanner(self, towerPlanner):
+        self._towerPlanner = towerPlanner
 
     def getTowers(self):
         return self._towers
@@ -169,6 +193,10 @@ class GameController:
             "config_helicopter_uses": self._settings.getHn(),
             "config_evading_damage_time": self._settings.getAlpha(),
             "config_bridges_reconstruction_time": self._settings.getTp(),
+            "config_budget": self._settings.getBudget(),
+            "config_beta": self._settings.getBeta(),
+            "config_helicopter_cost": self._settings.getHelicopterCost(),
+            "config_helicopter_speed": self._settings.getHelicopterSpeed(),
         }
 
     # Save the values the player typed (same keys as readSettings) into Settings.
@@ -191,33 +219,67 @@ class GameController:
         self._settings.setHn(values["config_helicopter_uses"])
         self._settings.setAlpha(values["config_evading_damage_time"])
         self._settings.setTp(values["config_bridges_reconstruction_time"])
+        self._settings.setBudget(values["config_budget"])
+        self._settings.setBeta(values["config_beta"])
+        self._settings.setHelicopterCost(values["config_helicopter_cost"])
+        self._settings.setHelicopterSpeed(values["config_helicopter_speed"])
 
     def _prepareMap(self):
         self._editMode = "select"
+        self._phase = "edit"
+        self._towerPlanner = None
+        self._towers = []
+        self._resourceManager = None
         self._graph = {"MAZE": Graph("MAZE"), "ELEVATED": Graph("ELEVATED")}
-        
+
         if self._scenario is None:
             return
 
         for layer in self._scenario["graphs"]:
             graph = self._graph[layer["type"]]
             for node in layer["vertexes"]:
-                graph.insertVertex(Vertex(node["id"], node["label"], node["coordinates"][:], node["type"]))
+                # Only elevated vertexes use z and RV; without them in the JSON, the defaults of Settings
+                height = 0
+                watchRadius = 0
+                if layer["type"] == "ELEVATED":
+                    height = node.get("height", self._settings.getTowerHeight())
+                    watchRadius = node.get("watch_radius", self._settings.getWatchRadius())
+
+                vertex = Vertex(node["id"], node["label"], node["coordinates"][:], node["type"],
+                                height=height, watchRadius=watchRadius)
+                graph.insertVertex(vertex)
                 
         for group in self._scenario["edges"]:
             graph = self._graph[group["graph_type"]]
             for link in group["edges_list"]:
+                labels = (link["node1"], link["node2"])
+
+                # Maze corridor: length and velocity only
+                if group["graph_type"] == "MAZE":
+                    corridor = Edge(labels, resistance=None, times={}, length=link["length"], velocity=link["velocity"])
+                    graph.insertEdge(corridor)
+                    continue
+
+                # Elevated bridge: resistance, times on foot and by motorcycle, and length
                 times = {}
                 for item in link["times"]:
                     times.update(item)
 
-                graph.insertEdge(Edge((link["node1"], link["node2"]), link["resistance"], times, link["length"]))
+                graph.insertEdge(Edge(labels, link["resistance"], times, link["length"]))
 
     # The UI supplies drawing functions; all graphics objects stay in ui/.
+    # drawGraph(graph, highlighted) also receives the edges to highlight: the watched
+    # corridors of the maze and the minimum spanning tree TE of the elevated graph.
     def renderMap(self, drawTerrain, drawGraph):
+        coveredCorridors = set()
+        supplyTree = []
+        if self._towerPlanner is not None:
+            coveredCorridors = self._towerPlanner.getCoveredCorridors()
+            supplyTree = self._towerPlanner.getSupplyTree()
+
         drawTerrain()
-        drawGraph(self._graph["MAZE"])
-        drawGraph(self._graph["ELEVATED"])
+        drawGraph(self._graph["MAZE"], coveredCorridors)
+        drawGraph(self._graph["ELEVATED"], supplyTree)
 
     def canEdit(self, layer):
         return (self._editMode != "finished" and
@@ -244,15 +306,21 @@ class GameController:
         index = len(nodes) + 1
         prefix = "M"
         role = "NORMAL"
+        height = 0
+        watchRadius = 0
         if self._editMode == "ELEVATED":
             prefix = "E"
+            height = self._settings.getTowerHeight()
+            watchRadius = self._settings.getWatchRadius()
             if not nodes:
                 role = "BASE"
 
         while index in usedIds or prefix + str(index) in nodes:
             index += 1
 
-        graph.insertVertex(Vertex(index, prefix + str(index), list(coordinates), role))
+        vertex = Vertex(index, prefix + str(index), list(coordinates), role,
+                        height=height, watchRadius=watchRadius)
+        graph.insertVertex(vertex)
         self._errorMessage = ""
 
     def markMazeVertex(self, label, role):
@@ -260,12 +328,25 @@ class GameController:
             return
         
         nodes = self._graph["MAZE"].getVertexes()
-        if label in nodes:
-            for node in nodes.values():
-                if node.getType() == role:
-                    node.setType("NORMAL")
-            nodes[label].setType(role)
-            self._errorMessage = ""
+        if label not in nodes:
+            return
+
+        # The new IN cannot be a direct neighbour of the OUT, and vice versa
+        oppositeRole = "OUT"
+        if role == "OUT":
+            oppositeRole = "IN"
+
+        for edge in nodes[label].getEdges():
+            for neighbourLabel in edge.getLabels():
+                if neighbourLabel != label and nodes[neighbourLabel].getType() == oppositeRole:
+                    self._errorMessage = "La entrada (IN) y la salida (OUT) no pueden estar unidas por una arista."
+                    return
+
+        for node in nodes.values():
+            if node.getType() == role:
+                node.setType("NORMAL")
+        nodes[label].setType(role)
+        self._errorMessage = ""
 
     def getMapEdge(self, origin, destination):
         if not self.canEdit(self._editMode):
@@ -277,7 +358,11 @@ class GameController:
                     return edge
         return None
 
-    def saveMapEdge(self, origin, destination, resistance):
+    # Create or update the edge between origin and destination in the layer being edited.
+    # value is the resistance of an elevated bridge. A maze corridor ignores it and always uses
+    # the default velocity of Settings (the manual editor does not ask for it).
+    # Return True, or False with errorMessage and nothing changed.
+    def saveMapEdge(self, origin, destination, value=None):
         if not self.canEdit(self._editMode):
             return False
 
@@ -287,7 +372,16 @@ class GameController:
             self._errorMessage = "Arrastra entre dos nodos distintos de la misma capa."
             return False
 
-        if type(resistance) not in (int, float) or not isfinite(resistance) or resistance <= 0:
+        # The entry and the exit of the maze cannot be joined directly
+        endpointTypes = {nodes[origin].getType(), nodes[destination].getType()}
+        if self._editMode == "MAZE" and endpointTypes == {"IN", "OUT"}:
+            self._errorMessage = "No se puede unir directamente la entrada (IN) con la salida (OUT)."
+            return False
+
+        if self._editMode == "MAZE":
+            value = self._settings.getCorridorVelocity()
+
+        if type(value) not in (int, float) or not isfinite(value) or value <= 0:
             self._errorMessage = "Ingresa una resistencia mayor que cero."
             return False
 
@@ -297,11 +391,26 @@ class GameController:
             self._errorMessage = "La distancia entre los nodos debe ser positiva y finita."
             return False
 
+        edge = self.getMapEdge(origin, destination)
+
+        # Maze corridor: length and velocity only, t(e) = length / velocity
+        if self._editMode == "MAZE":
+            if edge is None:
+                corridor = Edge(labels=(origin, destination), resistance=None, times={}, length=length, velocity=value)
+                graph.insertEdge(corridor)
+            else:
+                edge.setLength(length)
+                edge.setVelocity(value)
+
+            self._errorMessage = ""
+            return True
+
+        # Elevated bridge: resistance, and times on foot (5 km/h) and by motorcycle (three times faster)
+        resistance = value
         walkingMetresPerSecond = 5 * 1000 / 3600
         walkingTime = length / walkingMetresPerSecond
         times = {"feet": walkingTime, "motorcycle": walkingTime / 3}
 
-        edge = self.getMapEdge(origin, destination)
         if edge is None:
             graph.insertEdge(Edge(labels=(origin, destination), resistance=resistance, times=times, length=length))
         else:
@@ -312,7 +421,12 @@ class GameController:
         self._errorMessage = ""
         return True
 
+    # Close the map editor and plan the towers (TE, S(p) rounds).
+    # Return True and go to the "deploy" phase, or False with errorMessage and nothing changed.
     def finishMap(self):
+        if self._phase != "edit":
+            return False
+
         roles = []
         for node in self._graph["MAZE"].getVertexes().values():
             roles.append(node.getType())
@@ -320,6 +434,95 @@ class GameController:
         if roles.count("IN") != 1 or roles.count("OUT") != 1:
             self._errorMessage = "Marca un nodo IN y otro OUT en el laberinto antes de finalizar."
             return False
+
+        # Both graphs must be connected before buying soldiers. A connected maze also
+        # guarantees the path between the entry and the exit (statement, section 3).
+        if not self._graph["MAZE"].isConnected():
+            self._errorMessage = "El laberinto (Gm) debe ser conexo: desde cualquier nodo se debe poder llegar a todos los demás."
+            return False
+
+        if not self._graph["ELEVATED"].isConnected():
+            self._errorMessage = "El grafo elevado (Ge) debe ser conexo: desde cualquier nodo se debe poder llegar a todos los demás."
+            return False
+
+        planner = TowerPlanner(
+            elevatedGraph=self._graph["ELEVATED"],
+            mazeGraph=self._graph["MAZE"],
+            scoreTime=self._settings.getDo(),
+            maxTowers=self._settings.getK(),
+        )
+        errorMessage = planner.plan()
+        if errorMessage:
+            self._errorMessage = errorMessage
+            return False
+
+        self._towerPlanner = planner
+        self._towers = self._buildTowers()
+        self._resourceManager = ResourceManager(self._settings.getBudget(), self._buildCosts())
         self._editMode = "finished"
+        self._phase = "deploy"
+        self._errorMessage = ""
+        return True
+
+    # One Tower per chosen position; its vertex changes to "TOWER".
+    def _buildTowers(self):
+        towers = []
+        vertexes = self._graph["ELEVATED"].getVertexes()
+        for label in self._towerPlanner.getTowerLabels():
+            vertex = vertexes[label]
+            vertex.setType("TOWER")
+            towers.append(Tower(label, vertex.getHeight(), vertex.getWatchRadius()))
+        return towers
+
+    # Soldier class of each kind the player can buy. A new kind only needs a new entry.
+    def _soldierClasses(self):
+        return {"infantry": Infantry, "sniper": Sniper, "artillery": Artillery}
+
+    # Price of each soldier kind (taken from its class) and of one helicopter flight.
+    def _buildCosts(self):
+        costs = {}
+        for kind, soldierClass in self._soldierClasses().items():
+            costs[kind] = soldierClass(coordinates=[0, 0]).getCost()
+
+        costs["helicopterFlight"] = self._settings.getHelicopterCost()
+        return costs
+
+    # Places still free in the towers, counting occupants, reservations and the soldiers
+    # already bought that wait in the inventory (every one of them must reach a tower).
+    def _freeTowerSlots(self):
+        freeSlots = 0
+        for tower in self._towers:
+            freeSlots += tower.getCapacity() - len(tower.getSoldiers()) - tower.getReservationQueue().size()
+
+        return freeSlots - len(self._resourceManager.getInventory())
+
+    # --------- Commands called by the UI in the "deploy" phase ----------
+    # Buy a soldier of kind ("infantry", "sniper" or "artillery"); it appears at the base.
+    # Return True, or False with errorMessage and nothing changed.
+    def buySoldier(self, kind):
+        if self._phase != "deploy" or self._resourceManager is None:
+            return False
+
+        soldierClasses = self._soldierClasses()
+        if kind not in soldierClasses:
+            self._errorMessage = "Tipo de soldado desconocido."
+            return False
+
+        if not self._towers:
+            self._errorMessage = "No hay torres: no se pueden comprar soldados."
+            return False
+
+        if self._freeTowerSlots() <= 0:
+            self._errorMessage = "Las torres no tienen cupo para más soldados (3 por torre)."
+            return False
+
+        baseLabel = self._towerPlanner.getBaseLabel()
+        baseCoordinates = self._graph["ELEVATED"].getVertexes()[baseLabel].getCoordinates()
+        soldier = soldierClasses[kind](coordinates=list(baseCoordinates))
+
+        if not self._resourceManager.purchase(soldier):
+            self._errorMessage = self._resourceManager.getErrorMessage()
+            return False
+
         self._errorMessage = ""
         return True

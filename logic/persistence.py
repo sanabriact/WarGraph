@@ -1,6 +1,10 @@
 import json
 from math import isfinite
 
+from structures.edge import Edge
+from structures.graph import Graph
+from structures.vertex import Vertex
+
 # Reads scenario JSON files and checks that they follow data/scenario_schema.txt.
 # Every method is static: Persistence keeps no state. It is used by the
 # "Cargar desde JSON" flow (GameController), the "Generar con IA" flow (AIOrchestrator)
@@ -40,7 +44,7 @@ class Persistence:
     def validateSettings(values):
         rules = Persistence._settingsRules()
         if not isinstance(values, dict) or values.keys() != rules.keys():
-            return "La configuración debe incluir los seis parámetros del escenario."
+            return "La configuración debe incluir los " + str(len(rules)) + " parámetros del escenario."
 
         for key, (check, description) in rules.items():
             value = values[key]
@@ -71,6 +75,10 @@ class Persistence:
             "config_helicopter_uses": (lambda value: value >= 0, "mayor o igual a 0"),
             "config_evading_damage_time": (lambda value: value >= 0, "mayor o igual a 0"),
             "config_bridges_reconstruction_time": (lambda value: value > 0, "mayor que 0"),
+            "config_budget": (lambda value: value >= 0, "mayor o igual a 0"),
+            "config_beta": (lambda value: value >= 0, "mayor o igual a 0"),
+            "config_helicopter_cost": (lambda value: value >= 0, "mayor o igual a 0"),
+            "config_helicopter_speed": (lambda value: value > 0, "mayor que 0"),
         }
 
     @staticmethod
@@ -78,7 +86,7 @@ class Persistence:
         expectedParams = Persistence._settingsRules()
         params = data.get("params")
         if not isinstance(params, list) or len(params) != len(expectedParams):
-            return "\"params\" debe ser una lista con los 6 parámetros de configuración."
+            return "\"params\" debe ser una lista con los " + str(len(expectedParams)) + " parámetros de configuración."
 
         values = {}
         for position, key in enumerate(expectedParams):
@@ -151,6 +159,16 @@ class Persistence:
                 return graphType + ": el \"type\" de \"" + label + "\" debe ser un solo texto, no una lista."
             typeCount[vertexType] = typeCount.get(vertexType, 0) + 1
 
+            # ELEVATED: optional tower height z (>= 0) and watch radius RV (> 0), in metres
+            if graphType == "ELEVATED":
+                height = vertex.get("height", 0)
+                if not Persistence._isNumber(height) or not isfinite(height) or height < 0:
+                    return graphType + ": el \"height\" de \"" + label + "\" debe ser un número mayor o igual a 0."
+
+                watchRadius = vertex.get("watch_radius", 1)
+                if not Persistence._isNumber(watchRadius) or not isfinite(watchRadius) or watchRadius <= 0:
+                    return graphType + ": el \"watch_radius\" de \"" + label + "\" debe ser un número mayor que 0."
+
         # MAZE: one IN, one OUT, the rest NORMAL. ELEVATED: one BASE, the rest NORMAL.
         if graphType == "MAZE":
             allowedTypes = ["IN", "OUT", "NORMAL"]
@@ -179,12 +197,20 @@ class Persistence:
             if not isinstance(edgeGroup, dict) or not isinstance(edgeGroup.get("graph_type"), str):
                 return "Cada grupo de aristas debe indicar su graph_type."
             graphTypes.append(edgeGroup["graph_type"])
-        # Labels of each graph; node1 and node2 must be one of them
+        # Labels of each graph; node1 and node2 must be one of them.
+        # In MAZE, also remember the labels of the entry (IN) and the exit (OUT).
         labelsByGraph = {}
+        entryLabel = ""
+        exitLabel = ""
         for graph in data["graphs"]:
             labels = set()
             for vertex in graph["vertexes"]:
                 labels.add(vertex["label"])
+
+                if graph["type"] == "MAZE" and vertex["type"] == "IN":
+                    entryLabel = vertex["label"]
+                elif graph["type"] == "MAZE" and vertex["type"] == "OUT":
+                    exitLabel = vertex["label"]
             labelsByGraph[graph["type"]] = labels
 
         if sorted(graphTypes) != sorted(labelsByGraph):
@@ -199,10 +225,32 @@ class Persistence:
                 errorMessage = Persistence._validateEdge(edge, graphType, labelsByGraph[graphType])
                 if errorMessage:
                     return errorMessage
+
+                # The entry and the exit of the maze cannot be joined directly
+                if graphType == "MAZE" and {edge["node1"], edge["node2"]} == {entryLabel, exitLabel}:
+                    return "MAZE: no puede haber una arista directa entre la entrada (IN) y la salida (OUT)."
+
+            # Every graph must be connected: from any vertex all the others can be reached
+            if not Persistence._isConnected(labelsByGraph[graphType], edgesList):
+                return graphType + ": el grafo debe ser conexo; desde cualquier vértice se debe poder llegar a todos los demás."
         return ""
 
-    # One edge: both nodes are labels of its graph, times is feet then motorcycle,
-    # and resistance and length are greater than 0. The graph is undirected.
+    # Build a Graph with only the labels and the edges of the scenario and check it is connected.
+    # The weights do not matter here, so the edges are created without them.
+    @staticmethod
+    def _isConnected(labels, edgesList):
+        graph = Graph("check")
+        for label in labels:
+            graph.insertVertex(Vertex(id=0, label=label, coordinates=[0, 0], type="NORMAL"))
+
+        for edge in edgesList:
+            graph.insertEdge(Edge(labels=(edge["node1"], edge["node2"]), resistance=None, times={}, length=0))
+
+        return graph.isConnected()
+
+    # One edge: both nodes are labels of its graph. The graph is undirected.
+    # MAZE corridor: length and velocity greater than 0, without resistance or times.
+    # ELEVATED bridge: times is feet then motorcycle, and resistance and length are greater than 0.
     @staticmethod
     def _validateEdge(edge, graphType, labels):
         if not isinstance(edge, dict) or "node1" not in edge or "node2" not in edge:
@@ -213,6 +261,17 @@ class Persistence:
             if not isinstance(node, str) or node not in labels:
                 return graphType + ": \"" + key + "\" = " + str(node) + " no es el label de un vértice de " + graphType + "."
         edgeName = graphType + ": en la arista " + edge["node1"] + " - " + edge["node2"]
+
+        if graphType == "MAZE":
+            for key in ("resistance", "times"):
+                if key in edge:
+                    return edgeName + ", los corredores del laberinto no tienen \"" + key + "\"."
+
+            for key in ("length", "velocity"):
+                value = edge.get(key)
+                if not Persistence._isNumber(value) or not isfinite(value) or value <= 0:
+                    return edgeName + ", \"" + key + "\" debe ser un número mayor que 0."
+            return ""
 
         times = edge.get("times")
         if (not isinstance(times, list) or len(times) != 2

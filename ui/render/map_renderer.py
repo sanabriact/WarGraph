@@ -10,6 +10,7 @@ class MapRenderer:
         self._parts = parts
         self._terrain = pygame.Surface(terrain)
         self._mapArea = pygame.Rect(mapArea)
+        self._manualScale = 4        # pixels per metre of a map made in the manual editor (no scenario)
         self._buildTerrain()
 
     def getParts(self):
@@ -30,6 +31,12 @@ class MapRenderer:
 
     def setMapArea(self, mapArea):
         self._mapArea = pygame.Rect(mapArea)
+
+    def getManualScale(self):
+        return self._manualScale
+
+    def setManualScale(self, manualScale):
+        self._manualScale = manualScale
 
     def _buildTerrain(self):
         rng = random.Random(37)
@@ -114,9 +121,10 @@ class MapRenderer:
         return lake
 
     # Both layers use the original scenario's extent, so editing never shifts existing nodes.
+    # Pixels per metre. A manual map uses manualScale, so a radius of 10 m is 40 px on screen.
     def getScale(self, scenario):
         if scenario is None:
-            return 1.0
+            return self._manualScale
 
         maxX = 0
         maxY = 0
@@ -151,12 +159,18 @@ class MapRenderer:
     def drawTerrain(self, screen):
         screen.blit(self._terrain, self._mapArea)
 
-    def drawGraph(self, screen, graph, scale):
+    # highlighted: edges drawn with a stripe on top (watched corridors of the maze, TE of the elevated graph).
+    def drawGraph(self, screen, graph, highlighted, scale):
         nodes = graph.getVertexes()
         layer = graph.getId()
         positions = {}
         for label, node in nodes.items():
             positions[label] = self.toScreen(node.getCoordinates(), scale)
+
+        # Elevated graph: watch radius RV of every position that can hold a tower
+        if layer == "ELEVATED":
+            for label, node in nodes.items():
+                self._drawWatchRadius(screen, positions[label], node, scale)
 
         drawn = set()
         pending = list(nodes.values())
@@ -165,12 +179,27 @@ class MapRenderer:
             for edge in node.getEdges():
                 if edge not in drawn:
                     a, b = edge.getLabels()
-                    self._drawEdge(screen, positions[a], positions[b], layer)
+                    self._drawEdge(screen, positions[a], positions[b], layer, edge in highlighted)
                     drawn.add(edge)
+
         for label, node in nodes.items():
             self._drawVertex(screen, positions[label], label, node.getType(), layer)
 
-    def _drawEdge(self, screen, start, end, layer):
+    # Circle of radius RV: a maze corridor is watched when its midpoint (white dot) falls inside.
+    def _drawWatchRadius(self, screen, pos, node, scale):
+        if node.getType() == "BASE":
+            return
+
+        radius = round(node.getWatchRadius() * scale)
+        if radius <= 0:
+            return
+
+        color = (132, 214, 227)
+        if node.getType() == "TOWER":
+            color = (226, 84, 62)
+        pygame.draw.circle(screen, color, pos, radius, width=1)
+
+    def _drawEdge(self, screen, start, end, layer, highlighted):
         maze = layer == "MAZE"
         if maze:
             pygame.draw.line(screen, (49, 39, 31), start, end, width=15)
@@ -188,6 +217,18 @@ class MapRenderer:
             elif not maze and step % 2 == 0:
                 pygame.draw.circle(screen, (145, 108, 69), (x, y), 2)
 
+        # Violet stripe: corridor watched by a tower. Red stripe: edge of the minimum spanning tree TE.
+        if highlighted and maze:
+            pygame.draw.line(screen, (176, 102, 255), start, end, width=4)
+        elif highlighted:
+            pygame.draw.line(screen, (235, 35, 45), start, end, width=5)
+
+        # White dot: midpoint of a corridor, the point that a watch radius must reach
+        if maze:
+            middle = ((start[0] + end[0]) // 2, (start[1] + end[1]) // 2)
+            pygame.draw.circle(screen, (44, 37, 40), middle, 4)
+            pygame.draw.circle(screen, (245, 240, 225), middle, 2)
+
     def _drawVertex(self, screen, pos, label, role, layer):
         x, y = pos
         color = (132, 214, 227)
@@ -195,6 +236,8 @@ class MapRenderer:
             color = (242, 138, 156)
         elif role == "BASE":
             color = (252, 199, 88)
+        elif role == "TOWER":
+            color = (226, 84, 62)
         pygame.draw.circle(screen, (44, 37, 40), pos, 9)
         if layer == "MAZE":
             pygame.draw.circle(screen, color, pos, 6)

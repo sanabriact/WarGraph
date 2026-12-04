@@ -116,7 +116,7 @@ class AIOrchestrator:
             + schema + "\n"
             "\n"
             "Additional instructions:\n"
-            "1. \"params\": include the six configuration objects, in the same order as in the schema, "
+            "1. \"params\": include every configuration object of the schema, in the same order, "
             "each with its single key and a value that satisfies its constraint.\n"
             "2. " + graphsInstruction +
             "Inside each generated graph, every \"id\" and every \"label\" is unique, and \"coordinates\" are two "
@@ -125,14 +125,16 @@ class AIOrchestrator:
             "   - MAZE: exactly one \"IN\" (the entry of the maze), exactly one \"OUT\" (the exit of "
             "the maze) and every other vertex is \"NORMAL\".\n"
             "   - ELEVATED, only if required: exactly one \"BASE\" and every other vertex is \"NORMAL\". "
-            "Do not use \"TOWER\" or \"CANDIDATE\".\n"
+            "Do not use \"TOWER\" or \"CANDIDATE\". "
+            "Every ELEVATED vertex has \"height\" (number >= 0) and \"watch_radius\" (number > 0), in metres.\n"
             "4. " + edgesInstruction +
             "Each \"edges_list\" is a flat list of edge objects, with no nested lists.\n"
             "   - \"node1\" and \"node2\" are the \"label\" of vertexes of the graph named in \"graph_type\". "
             "Graphs are undirected, so their order does not matter.\n"
-            "   - \"times\" has exactly two objects in this order: {\"feet\": number} and "
-            "{\"motorcycle\": number}.\n"
-            "   - \"resistance\" and \"length\" are numbers greater than 0.\n"
+            "   - MAZE edges are corridors with only \"length\" and \"velocity\", both numbers greater than 0. "
+            "They never have \"resistance\" or \"times\".\n"
+            "   - ELEVATED edges are bridges: \"times\" has exactly two objects in this order: {\"feet\": number} and "
+            "{\"motorcycle\": number}, and \"resistance\" and \"length\" are numbers greater than 0.\n"
             "5. Answer only with the JSON object: no comments, no \"...\", no markdown and no extra text."
         )
 
