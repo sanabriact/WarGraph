@@ -3,6 +3,7 @@ from functools import partial
 from ui.render.button import Button
 from ui.render.map_renderer import MapRenderer
 from ui.render.number_input import NumberInput
+from ui.render.panel_renderer import PanelRenderer
 from ui.file_selector import FileSelector
 
 # Class that generates all visual elements. All of Pygame lives here.
@@ -23,6 +24,7 @@ class Game:
 
         mapArea = pygame.Rect(0, 0, dimensions[0] - 360, dimensions[1])
         self._mapRenderer = MapRenderer({}, mapArea.size, mapArea)
+        self._panelRenderer = PanelRenderer(self._font, self._messageFont)   # side panel of the "game" screen
         self._dragStart = None
         self._edgeEndpoints = None
         dialog = self._edgeDialogRect()
@@ -117,6 +119,12 @@ class Game:
     def setMapRenderer(self, mapRenderer):
         self._mapRenderer = mapRenderer
 
+    def getPanelRenderer(self):
+        return self._panelRenderer
+
+    def setPanelRenderer(self, panelRenderer):
+        self._panelRenderer = panelRenderer
+
     def getDragStart(self):
         return self._dragStart
 
@@ -180,15 +188,22 @@ class Game:
 
     def _createSettingsInputs(self):
         # One field per configurable value. The id is the key used by GameController.readSettings
-        width, height = 200, 40
-        x = self._dimensions[0] // 2 + 20     # fields on the right half, labels on the left
+        # Two columns: the rules of the scenario on the left, budget and helicopter on the right.
+        # Each label is drawn to the left of its field.
+        width, height = 160, 40
+        leftX = self._dimensions[0] // 2 - 220
+        rightX = self._dimensions[0] - 220
         return [
-            NumberInput("config_towers", "Máximo de torres (k)", (x, 200, width, height), allowDecimals=True),
-            NumberInput("config_score_time", "Tiempo de referencia del puntaje (D0)", (x, 250, width, height), True),
-            NumberInput("config_angle", "Ángulo (theta)", (x, 300, width, height), True),
-            NumberInput("config_helicopter_uses", "Usos del helicóptero (hn)", (x, 350, width, height), allowDecimals=True),
-            NumberInput("config_evading_damage_time", "Tiempo dispuesto a perder para evitar daños (alpha)", (x, 400, width, height), True),
-            NumberInput("config_bridges_reconstruction_time", "Tiempo de reconstrucción de puentes (tp)", (x, 450, width, height), True),
+            NumberInput("config_towers", "Máximo de torres (K)", (leftX, 200, width, height), allowDecimals=True),
+            NumberInput("config_score_time", "Tiempo de referencia (D0)", (leftX, 250, width, height), True),
+            NumberInput("config_angle", "Ángulo (theta)", (leftX, 300, width, height), True),
+            NumberInput("config_helicopter_uses", "Usos del helicóptero (hn)", (leftX, 350, width, height), allowDecimals=True),
+            NumberInput("config_evading_damage_time", "Penalización por daño (alpha)", (leftX, 400, width, height), True),
+            NumberInput("config_bridges_reconstruction_time", "Reconstrucción de puentes (tp)", (leftX, 450, width, height), True),
+            NumberInput("config_budget", "Presupuesto inicial", (rightX, 200, width, height), allowDecimals=False),
+            NumberInput("config_beta", "Factor de altura (beta)", (rightX, 250, width, height), allowDecimals=True),
+            NumberInput("config_helicopter_cost", "Costo por vuelo", (rightX, 300, width, height), allowDecimals=False),
+            NumberInput("config_helicopter_speed", "Velocidad helicóptero (m/s)", (rightX, 350, width, height), allowDecimals=True),
         ]
 
     def run(self):
@@ -242,34 +257,49 @@ class Game:
         mode = self._orchestrator.getEditMode()
         if mode not in ("MAZE", "ELEVATED"):
             return
+        
         renderer = self._mapRenderer
         graph = self._orchestrator.getGraph()[mode]
         scale = renderer.getScale(self._orchestrator.getScenario())
+
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             self._dragStart = None
             if renderer.getMapArea().collidepoint(event.pos):
                 self._dragStart = (event.pos, renderer.findVertex(graph, event.pos, scale))
+
         elif event.type == pygame.MOUSEBUTTONUP and event.button == 1 and self._dragStart is not None:
             start, origin = self._dragStart
             self._dragStart = None
+
             if not renderer.getMapArea().collidepoint(event.pos):
                 return
+            
             destination = renderer.findVertex(graph, event.pos, scale)
-            if origin is not None and destination is not None and origin != destination:
+            # Maze corridor: created at once with the default velocity. Elevated bridge: dialog for its resistance
+            if origin is not None and destination is not None and origin != destination and mode == "MAZE":
+                self._orchestrator.saveMapEdge(origin, destination)
+
+            elif origin is not None and destination is not None and origin != destination:
                 self._openEdge(origin, destination)
+
             elif origin is None and destination is None and pygame.Vector2(start).distance_to(event.pos) <= 4:
                 coordinates = renderer.toMap(event.pos, scale)
                 if coordinates is not None:
                     self._orchestrator.addMapVertex(coordinates)
+
         elif event.type == pygame.KEYDOWN and mode == "MAZE" and event.key in (pygame.K_i, pygame.K_o):
             label = renderer.findVertex(graph, pygame.mouse.get_pos(), scale)
             role = "IN"
+
             if event.key == pygame.K_o:
                 role = "OUT"
+                
             self._orchestrator.markMazeVertex(label, role)
+
         elif event.type == pygame.WINDOWFOCUSLOST:
             self._dragStart = None
 
+    # Open the dialog of an elevated bridge, which asks for its resistance.
     def _openEdge(self, origin, destination):
         self._edgeEndpoints = (origin, destination)
         existing = self._orchestrator.getMapEdge(origin, destination)
@@ -322,8 +352,8 @@ class Game:
         elif self._currentScreen == "edge":
             if buttonId == "saveEdge":
                 origin, destination = self._edgeEndpoints
-                resistance = self._edgeInputs[0].toNumber()
-                if not self._orchestrator.saveMapEdge(origin, destination, resistance=resistance):
+                value = self._edgeInputs[0].toNumber()
+                if not self._orchestrator.saveMapEdge(origin, destination, value=value):
                     return
 
             self._edgeEndpoints = None
@@ -387,7 +417,7 @@ class Game:
         pygame.draw.rect(self._screen, (222, 190, 125), dialog, width=2, border_radius=8)
 
         origin, destination = self._edgeEndpoints
-        title = self._font.render(f"Arista {origin} – {destination}", True, (248, 237, 208))
+        title = self._font.render(f"Puente {origin} – {destination}", True, (248, 237, 208))
         oldClip = self._screen.get_clip()
         self._screen.set_clip(dialog.inflate(-16, -8))
         self._screen.blit(title, title.get_rect(center=(dialog.centerx, dialog.y + 36)))
@@ -412,33 +442,18 @@ class Game:
             pygame.draw.line(self._screen, (254, 218, 105), renderer.toScreen(node.getCoordinates(), scale),
                              pygame.mouse.get_pos(), 3)
         self._screen.set_clip(None)
-        panel = pygame.Rect(area.right, 0, self._dimensions[0] - area.right, area.height)
-        self._screen.fill((30, 28, 42), panel)
-        x = panel.left + 20
-        title = self._font.render("Editor de mapa", True, (248, 237, 208))
-        self._screen.blit(title, (x, 26))
-        mode = self._orchestrator.getEditMode()
-        statuses = {"select": "Selecciona un grafo", "MAZE": "Editando el laberinto",
-                    "ELEVATED": "Editando el grafo elevado", "finished": "Creación finalizada"}
-        self._screen.blit(self._messageFont.render(statuses[mode], True, (246, 198, 98)), (x, 75))
-        if mode in ("MAZE", "ELEVATED"):
-            self._panelText("Haz clic para crear un nodo. Arrastra entre dos nodos para crear o editar su arista.", x, 380)
-        if mode == "MAZE":
-            self._panelText("Sobre un nodo, pulsa I para marcar IN u O para marcar OUT.", x, 465)
-        if self._currentScreen == "game" and self._orchestrator.getErrorMessage():
-            self._panelText(self._orchestrator.getErrorMessage(), x, 550, (255, 152, 143))
 
-    def _panelText(self, message, x, y, color=(224, 221, 215)):
-        line = ""
-        for word in message.split():
-            candidate = (line + " " + word).strip()
-            if line and self._messageFont.size(candidate)[0] > self._dimensions[0] - x - 20:
-                self._screen.blit(self._messageFont.render(line, True, color), (x, y))
-                y += self._messageFont.get_linesize()
-                line = word
-            else:
-                line = candidate
-        self._screen.blit(self._messageFont.render(line, True, color), (x, y))
+        # Side panel: the editor while the map is built, the tower planning afterwards.
+        # The edge dialog shows its own error, so the panel only shows it on the "game" screen.
+        panel = pygame.Rect(area.right, 0, self._dimensions[0] - area.right, area.height)
+        errorMessage = ""
+        if self._currentScreen == "game":
+            errorMessage = self._orchestrator.getErrorMessage()
+
+        if self._orchestrator.getPhase() == "edit":
+            self._panelRenderer.drawEditor(self._screen, panel, self._orchestrator.getEditMode(), errorMessage)
+        else:
+            self._panelRenderer.drawPlanning(self._screen, panel, self._orchestrator.getTowerPlanner(), errorMessage)
 
     def _drawTitle(self, text):
         surface = self._titleFont.render(text, True, (230, 230, 230))

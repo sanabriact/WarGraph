@@ -151,7 +151,8 @@ class MapRenderer:
     def drawTerrain(self, screen):
         screen.blit(self._terrain, self._mapArea)
 
-    def drawGraph(self, screen, graph, scale):
+    # highlighted: edges drawn with a stripe on top (watched corridors of the maze, TE of the elevated graph).
+    def drawGraph(self, screen, graph, highlighted, scale):
         nodes = graph.getVertexes()
         layer = graph.getId()
         positions = {}
@@ -165,12 +166,12 @@ class MapRenderer:
             for edge in node.getEdges():
                 if edge not in drawn:
                     a, b = edge.getLabels()
-                    self._drawEdge(screen, positions[a], positions[b], layer)
+                    self._drawEdge(screen, positions[a], positions[b], layer, edge in highlighted)
                     drawn.add(edge)
         for label, node in nodes.items():
             self._drawVertex(screen, positions[label], label, node.getType(), layer)
 
-    def _drawEdge(self, screen, start, end, layer):
+    def _drawEdge(self, screen, start, end, layer, highlighted):
         maze = layer == "MAZE"
         if maze:
             pygame.draw.line(screen, (49, 39, 31), start, end, width=15)
@@ -188,6 +189,12 @@ class MapRenderer:
             elif not maze and step % 2 == 0:
                 pygame.draw.circle(screen, (145, 108, 69), (x, y), 2)
 
+        # Violet stripe: corridor watched by a tower. Red stripe: edge of the minimum spanning tree TE.
+        if highlighted and maze:
+            pygame.draw.line(screen, (176, 102, 255), start, end, width=4)
+        elif highlighted:
+            pygame.draw.line(screen, (235, 35, 45), start, end, width=5)
+
     def _drawVertex(self, screen, pos, label, role, layer):
         x, y = pos
         color = (132, 214, 227)
@@ -195,6 +202,8 @@ class MapRenderer:
             color = (242, 138, 156)
         elif role == "BASE":
             color = (252, 199, 88)
+        elif role == "TOWER":
+            color = (226, 84, 62)
         pygame.draw.circle(screen, (44, 37, 40), pos, 9)
         if layer == "MAZE":
             pygame.draw.circle(screen, color, pos, 6)

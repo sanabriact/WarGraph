@@ -4,11 +4,19 @@ from structures.queue import Queue
 
 
 class Tower:
-    def __init__(self, height, range):
+    def __init__(self, vertexLabel, height, range):
+        self._vertexLabel = vertexLabel      # label of the elevated vertex where it stands
         self._height = height                # z
-        self._soldiers = []                  # list of Soldier (max 3)
-        self._range = range
+        self._soldiers = []                  # list of Soldier
+        self._range = range                  # watch radius RV of its position
+        self._capacity = 3                   # max soldiers, counting the ones on their way
         self._reservationQueue = Queue()     # soldiers on their way to this tower
+
+    def getVertexLabel(self):
+        return self._vertexLabel
+
+    def setVertexLabel(self, vertexLabel):
+        self._vertexLabel = vertexLabel
 
     def getHeight(self):
         return self._height
@@ -27,6 +35,12 @@ class Tower:
 
     def setRange(self, range):
         self._range = range
+
+    def getCapacity(self):
+        return self._capacity
+
+    def setCapacity(self, capacity):
+        self._capacity = capacity
 
     def getReservationQueue(self):
         return self._reservationQueue

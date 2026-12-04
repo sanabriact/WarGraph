@@ -1,11 +1,14 @@
 class Edge:
-    def __init__(self, labels, resistance, times, length):
+    # Elevated edge (bridge): resistance, times and length. Maze corridor: length and velocity,
+    # with resistance None and times empty (its travel time is t(e) = length / velocity).
+    def __init__(self, labels, resistance, times, length, velocity=0):
         self._labels = labels            # (label1, label2) of its endpoints; order does not matter (undirected)
         self._available = True           # False while it cannot be crossed (e.g. a destroyed bridge)
-        self._resistance = resistance
+        self._resistance = resistance    # bridges only; None in a maze corridor
         self._times = times              # transport -> seconds to cross it, e.g. {"feet": 12, "motorcycle": 5}
         self._danger = 0                 # P(e), updated during the game
         self._length = length
+        self._velocity = velocity        # maze corridors only: metres per second allowed
 
     def getLabels(self):
         return self._labels
@@ -42,3 +45,9 @@ class Edge:
 
     def setLength(self, length):
         self._length = length
+
+    def getVelocity(self):
+        return self._velocity
+
+    def setVelocity(self, velocity):
+        self._velocity = velocity

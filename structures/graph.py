@@ -80,7 +80,7 @@ class Graph:
                 queue = []
                 order = self._pushFrontier(currentStartLabel, visited, queue, order, weightKey)
                 while queue:
-                    weight, _, edge, nextLabel = heapq.heappop(queue)
+                    weight, nextLabel, _, _, edge = heapq.heappop(queue)
                     if nextLabel not in visited:
                         visited.add(nextLabel)
                         solution.append(edge)
@@ -131,12 +131,15 @@ class Graph:
         return distances, path
 
     # Push into the queue the available edges from label to vertexes not visited yet.
+    # Tie-break between equivalent minimum spanning trees: with equal weight, the edge that
+    # adds the lexicographically smaller vertex wins, then the smaller tree endpoint, then insertion order.
     def _pushFrontier(self, label, visited, queue, order, weightKey):
         for edge in self._vertexes[label].getEdges():
             if edge.getAvailable():
                 nextLabel = self._getOtherLabel(edge, label)
                 if nextLabel not in visited:
-                    heapq.heappush(queue, (self._getEdgeWeight(edge, weightKey), order, edge, nextLabel))
+                    weight = self._getEdgeWeight(edge, weightKey)
+                    heapq.heappush(queue, (weight, nextLabel, label, order, edge))
                     order += 1
         return order
 
