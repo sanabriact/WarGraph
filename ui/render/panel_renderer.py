@@ -11,7 +11,7 @@ class PanelRenderer:
         self._smallFont = smallFont   # planning message and prices
         # Name shown for each soldier kind
         self._kindNames = {"infantry": "Infantería", "sniper": "Francotirador", "artillery": "Artillero"}
-        self._icons = {}              # kind -> large sprite ; "coin" -> coin of the budget ; "tower" -> planning message
+        self._icons = {}              # kind -> large sprite ; "coin" -> coin of the budget
         self._smallIcons = {}         # kind -> small sprite (shop and inventory) ; "coin" -> coin of the prices
         self._buildIcons()
 
@@ -78,8 +78,8 @@ class PanelRenderer:
         if errorMessage:
             self._drawText(screen, panel, errorMessage, 550, (255, 152, 143))
 
-    # Card at the top of the map with the result of the tower planning: header with the
-    # number of towers, one chip per S(p) round and the colour legend of the map.
+    # Card at the top of the map with the result of the tower planning: only the colour legend
+    # of the map, or a warning when no tower was chosen.
     def drawPlanning(self, screen, mapArea, planner):
         width = min(mapArea.width - 32, 760)
         left = mapArea.centerx - width // 2
@@ -103,58 +103,24 @@ class PanelRenderer:
                 y += self._smallFont.get_linesize()
             return
 
-        # Chips of the rounds, placed left to right and wrapped to the width of the card
-        chips = []
-        number = 1
-        for result in planner.getRounds():
-            label = f"{result['label']}   S {result['score']:.2f}   C {result['coverage']:.1f} m   DT {result['treeTime']:.1f} s"
-            chips.append((str(number), self._smallFont.render(label, True, (236, 232, 222))))
-            number += 1
-
-        chipHeight = 22
-        positions = []
-        x = 0
-        y = 0
-        for _, surface in chips:
-            chipWidth = 30 + surface.get_width() + 10
-            if x > 0 and x + chipWidth > width - 2 * padding:
-                x = 0
-                y += chipHeight + 6
-            positions.append((x, y, chipWidth))
-            x += chipWidth + 8
-        chipsHeight = y + chipHeight
-
-        box = pygame.Rect(left, mapArea.top + 10, width, padding + 30 + 10 + chipsHeight + 10 + 18 + padding)
-        self._drawCard(screen, box, (222, 190, 125))
-
-        # Header: tower image, title and how many towers were chosen
-        top = box.top + padding
-        screen.blit(self._icons["tower"], (box.left + padding, top + 2))
-        title = self._textFont.render("Plan de torres", True, (248, 237, 208))
-        screen.blit(title, (box.left + padding + 28, top + 3))
-        count = self._smallFont.render(f"{len(towerLabels)} de máx. {planner.getMaxTowers():g} torres", True, (190, 186, 178))
-        screen.blit(count, (box.left + padding + 36 + title.get_width(), top + 7))
-
-        # Rounds of S(p)
-        pygame.draw.line(screen, (70, 66, 86), (box.left + padding, top + 34), (box.right - padding, top + 34))
-        chipsTop = top + 40
-        for (badge, surface), (x, y, chipWidth) in zip(chips, positions):
-            chip = pygame.Rect(box.left + padding + x, chipsTop + y, chipWidth, chipHeight)
-            pygame.draw.rect(screen, (48, 45, 66), chip, border_radius=11)
-            pygame.draw.circle(screen, (246, 198, 98), (chip.left + 11, chip.centery), 8)
-            badgeText = self._smallFont.render(badge, True, (40, 32, 20))
-            screen.blit(badgeText, badgeText.get_rect(center=(chip.left + 11, chip.centery + 1)))
-            screen.blit(surface, (chip.left + 26, chip.top + 3))
-
-        # Legend of the map colours
-        y = chipsTop + chipsHeight + 10
-        x = box.left + padding
+        # Legend of the map colours; the card is as wide as its content and centred on the map
         legend = (
             ("line", (235, 35, 45), f"Árbol TE ({len(planner.getSupplyTree())} aristas)"),
             ("line", (176, 102, 255), f"Vigilados {planner.getTotalCoverage():.1f} de {planner.getTotalLength():.1f} m"),
             ("circle", (132, 214, 227), "Radio RV"),
             ("dot", (245, 240, 225), "Punto medio"),
         )
+        legendWidth = 0
+        for _, _, description in legend:
+            legendWidth += 24 + self._smallFont.size(description)[0] + 18
+        legendWidth -= 18
+
+        box = pygame.Rect(0, mapArea.top + 10, legendWidth + 2 * padding, 18 + 2 * padding)
+        box.centerx = mapArea.centerx
+        self._drawCard(screen, box, (222, 190, 125))
+
+        y = box.top + padding
+        x = box.left + padding
         for shape, color, description in legend:
             if shape == "line":
                 pygame.draw.line(screen, color, (x, y + 8), (x + 18, y + 8), 4)
@@ -178,9 +144,18 @@ class PanelRenderer:
         screen.blit(background, box)
         pygame.draw.rect(screen, accent, box, width=1, border_radius=10)
 
-    # Compact shop of the "deploy" phase: budget, one card per soldier kind and the inventory.
-    # shopRows: kind -> top of its card; Game puts the "Comprar" button at the right of each card.
-    def drawShop(self, screen, panel, resourceManager, shopRows, inventoryTop, errorMessage):
+    def inventorySlotRect(self, panel, inventoryTop, index):
+        column = index % 6
+        row = index // 6
+        x = panel.left + 16 + column * 41
+        y = inventoryTop + 26 + row * 32
+        return pygame.Rect(x, y, 36, 30)
+
+    # Compact shop of the "deploy" phase: budget, one card per soldier kind, the inventory and
+    # the helicopter status. shopRows: kind -> top of its card; Game puts the "Comprar" button
+    # at the right of each card and the transport buttons between the inventory and helicopterInfoY.
+    def drawShop(self, screen, panel, resourceManager, shopRows, inventoryTop, errorMessage,
+                 selectedSoldiers, selectedTower, deploymentManager, helicopterInfoY):
         screen.fill((30, 28, 42), panel)
         x = panel.left + 16
         cardWidth = panel.width - 32
@@ -219,8 +194,15 @@ class PanelRenderer:
             y = self._drawText(screen, panel, "Compra soldados para enviarlos a las torres.", y, (150, 146, 140), self._smallFont)
         else:
             column = 0
-            for soldier in inventory:
-                screen.blit(self._smallIcons[soldier.getKind()], (x + column * 41, y))
+            for index in range(len(inventory)):
+                soldier = inventory[index]
+                slotRect = self.inventorySlotRect(panel, inventoryTop, index)
+                if index in selectedSoldiers:
+                    pygame.draw.rect(screen, (71, 68, 95), slotRect, border_radius=4)
+                    pygame.draw.rect(screen, (246, 198, 98), slotRect, width=2, border_radius=4)
+                else:
+                    pygame.draw.rect(screen, (55, 51, 66), slotRect, width=1, border_radius=4)
+                screen.blit(self._smallIcons[soldier.getKind()], (slotRect.left + 6, slotRect.top + 1))
                 column += 1
                 if column == 6:
                     column = 0
@@ -228,8 +210,70 @@ class PanelRenderer:
             if column > 0:
                 y += 32
 
+        selectionText = "Seleccionados: " + str(len(selectedSoldiers)) + " · Torre: "
+        if selectedTower is None:
+            selectionText += "Elige una torre en el mapa"
+        else:
+            selectionText += str(selectedTower)
+        self._drawText(screen, panel, selectionText, y + 2, (224, 221, 215), self._smallFont)
+
+        # Helicopter: flights left, cost per flight and whether it is flying
+        if deploymentManager is not None:
+            helicopter = deploymentManager.getHelicopter()
+            status = "En tierra"
+            statusColor = (150, 146, 140)
+            if deploymentManager.isHelicopterBusy():
+                status = "En vuelo"
+                statusColor = (246, 198, 98)
+
+            screen.blit(self._smallIcons["helicopter"], (x, helicopterInfoY + 2))
+            helicopterText = f"Vuelos: {helicopter.getRemainingUses():g} · {helicopter.getCost():g} por vuelo"
+            screen.blit(self._smallFont.render(helicopterText, True, (190, 186, 178)), (x + 30, helicopterInfoY + 2))
+            screen.blit(self._smallFont.render(status, True, statusColor), (x + 30, helicopterInfoY + 20))
+
         if errorMessage:
             self._drawText(screen, panel, errorMessage, max(y + 6, 640), (255, 152, 143), self._smallFont)
+
+    # Draw tower status and each soldier's effective range during the match.
+    def drawMatch(self, screen, panel, elapsedTime, towers, errorMessage):
+        screen.fill((30, 28, 42), panel)
+        x = panel.left + 16
+        screen.blit(self._titleFont.render("Partida", True, (248, 237, 208)), (x, 20))
+
+        minutes = int(elapsedTime // 60)
+        seconds = int(elapsedTime % 60)
+        timeText = str(minutes).zfill(2) + ":" + str(seconds).zfill(2)
+        screen.blit(self._textFont.render("Tiempo: " + timeText, True, (246, 198, 98)), (x, 66))
+
+        oldClip = screen.get_clip()
+        screen.set_clip(panel)
+        y = 108
+        for tower in towers:
+            soldiers = tower.getSoldiers()
+            cardHeight = 38 + len(soldiers) * 22
+            card = pygame.Rect(x, y, panel.width - 32, cardHeight)
+            pygame.draw.rect(screen, (42, 39, 58), card, border_radius=8)
+            label = tower.getVertexLabel()
+            title = label + "  ·  z = " + format(tower.getHeight(), "g") + " m"
+            screen.blit(self._smallFont.render(title, True, (248, 237, 208)), (card.left + 8, card.top + 4))
+
+            for index in range(len(soldiers)):
+                soldier = soldiers[index]
+                rowY = card.top + 24 + index * 22
+                screen.blit(self._smallIcons[soldier.getKind()], (card.left + 8, rowY))
+                kindName = self._kindNames[soldier.getKind()]
+                text = kindName + "  ·  Ref: "
+                effectiveRange = soldier.getEffectiveRange()
+                if effectiveRange is None:
+                    text += "sin calcular"
+                else:
+                    text += format(effectiveRange, ".1f") + " m"
+                screen.blit(self._smallFont.render(text, True, (190, 210, 200)), (card.left + 36, rowY + 2))
+            y += cardHeight + 8
+
+        screen.set_clip(oldClip)
+        if errorMessage:
+            self._drawText(screen, panel, errorMessage, 640, (255, 152, 143), self._smallFont)
 
     # Draw message wrapped to the width of the panel; return the y under the last line.
     def _drawText(self, screen, panel, message, y, color=(224, 221, 215), font=None):
@@ -276,8 +320,7 @@ class PanelRenderer:
 
         self._icons["coin"] = self._makeCoin(22)
         self._smallIcons["coin"] = self._makeCoin(12)
-        towerPalette = {"R": (226, 84, 62), "S": (176, 166, 152), "K": (44, 37, 40)}
-        self._icons["tower"] = self._fromPixels(self._towerPixels(), towerPalette, 2)   # 18 x 22
+        self._smallIcons["helicopter"] = self._fromPixels(self._helicopterPixels(), palette, 2)   # 24 x 16
 
     # One square of pixelSize for every character of rows that is in palette ("." is transparent).
     def _fromPixels(self, rows, palette, pixelSize):
@@ -337,20 +380,17 @@ class PanelRenderer:
             "..LLL..LLL..",
         ]
 
-    # Stone tower with a red top, for the planning message.
-    def _towerPixels(self):
+    # Rotor, cabin with window, tail and landing skids.
+    def _helicopterPixels(self):
         return [
-            "R.R.R.R.R",
-            "RRRRRRRRR",
-            ".SSSSSSS.",
-            ".SSKSKSS.",
-            ".SSSSSSS.",
-            "..SSSSS..",
-            "..SKSKS..",
-            "..SSSSS..",
-            "..SSKSS..",
-            ".SSSKSSS.",
-            "SSSSSSSSS",
+            "MMMMMMMMMM..",
+            "....DD......",
+            "..GGGGG.....",
+            ".GCCGGGGGGGG",
+            ".GCCGGGG...G",
+            "..GGGGG.....",
+            "...D...D....",
+            ".DDDDDDDD...",
         ]
 
     # Cannon on a wooden carriage with two wheels.

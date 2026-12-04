@@ -1,9 +1,11 @@
 from math import dist, isfinite
 
 from logic.persistence import Persistence
+from logic.deployment_manager import DeploymentManager
 from logic.resource_manager import ResourceManager
 from logic.settings import Settings
 from logic.tower_planner import TowerPlanner
+from models.transport.helicopter import Helicopter
 from models.soldier.artilery import Artillery
 from models.soldier.infantry import Infantry
 from models.soldier.sniper import Sniper
@@ -26,7 +28,9 @@ class GameController:
         self._editMode = "select"
         self._phase = "edit"                     # "edit" (map editor) -> "deploy" (towers planned) -> "playing"
         self._towerPlanner = None                # result of the tower planning (logic.tower_planner.TowerPlanner)
+        self._deploymentManager = None            # ground trips and bridge events during deployment
         self._errorMessage = ""                  # why the last scenario or settings failed, "" if they did not
+        self._matchStartTime = None               # logical clock time when the match starts
         # Configurable values of the game, starting with the default ones
         self._settings = Settings(
             dimensions=[1280, 720], k=5, do=60, theta=90, hn=3, alpha=10, tp=30,
@@ -77,6 +81,12 @@ class GameController:
     def setTowerPlanner(self, towerPlanner):
         self._towerPlanner = towerPlanner
 
+    def getDeploymentManager(self):
+        return self._deploymentManager
+
+    def setDeploymentManager(self, deploymentManager):
+        self._deploymentManager = deploymentManager
+
     def getTowers(self):
         return self._towers
 
@@ -113,18 +123,31 @@ class GameController:
     def setSettings(self, settings):
         self._settings = settings
 
+    def getMatchStartTime(self):
+        return self._matchStartTime
+
+    def setMatchStartTime(self, matchStartTime):
+        self._matchStartTime = matchStartTime
+
+    def getElapsedMatchTime(self):
+        if self._matchStartTime is None:
+            return 0
+        return self._clock.getCurrentTime() - self._matchStartTime
+
     # Turn real time into fixed logical ticks and process the due simulation events.
-    def _update(self, realDelta):
+    def update(self, realDelta):
         if self._clock.getStopped():
             return
         accumulator = self._clock.getAccumulator() + realDelta * self._clock.getScale()
         fixedStep = self._clock.getFixedStep()
         while accumulator >= fixedStep:
-            accumulator -= fixedStep
-            self._clock.setCurrentTime(
-                self._clock.getCurrentTime() + fixedStep)
+            accumulator = round(accumulator - fixedStep, 10)
+            # Round fixed-step time so floating-point drift does not delay due events.
+            nextTime = round(self._clock.getCurrentTime() + fixedStep, 10)
+            self._clock.setCurrentTime(nextTime)
             for event in self._eventManager.popDueEvents(self._clock.getCurrentTime()):
-                pass   # pending: dispatch each event type to its handler
+                if self._deploymentManager is not None:
+                    self._deploymentManager.handleEvent(event)
         self._clock.setAccumulator(accumulator)
 
     
@@ -227,7 +250,9 @@ class GameController:
     def _prepareMap(self):
         self._editMode = "select"
         self._phase = "edit"
+        self._matchStartTime = None
         self._towerPlanner = None
+        self._deploymentManager = None
         self._towers = []
         self._resourceManager = None
         self._graph = {"MAZE": Graph("MAZE"), "ELEVATED": Graph("ELEVATED")}
@@ -258,14 +283,13 @@ class GameController:
                 if group["graph_type"] == "MAZE":
                     corridor = Edge(labels, resistance=None, times={}, length=link["length"], velocity=link["velocity"])
                     graph.insertEdge(corridor)
-                    continue
+                else:
+                    # Elevated bridge: resistance, times on foot and by motorcycle, and length
+                    times = {}
+                    for item in link["times"]:
+                        times.update(item)
 
-                # Elevated bridge: resistance, times on foot and by motorcycle, and length
-                times = {}
-                for item in link["times"]:
-                    times.update(item)
-
-                graph.insertEdge(Edge(labels, link["resistance"], times, link["length"]))
+                    graph.insertEdge(Edge(labels, link["resistance"], times, link["length"]))
 
     # The UI supplies drawing functions; all graphics objects stay in ui/.
     # drawGraph(graph, highlighted) also receives the edges to highlight: the watched
@@ -414,7 +438,9 @@ class GameController:
         if edge is None:
             graph.insertEdge(Edge(labels=(origin, destination), resistance=resistance, times=times, length=length))
         else:
+            # The rebuilt bridge goes back to the resistance typed here
             edge.setResistance(resistance)
+            edge.setMaxResistance(resistance)
             edge.setLength(length)
             edge.setTimes(times)
 
@@ -459,6 +485,21 @@ class GameController:
         self._towerPlanner = planner
         self._towers = self._buildTowers()
         self._resourceManager = ResourceManager(self._settings.getBudget(), self._buildCosts())
+        baseLabel = self._towerPlanner.getBaseLabel()
+        self._deploymentManager = DeploymentManager(
+            elevatedGraph=self._graph["ELEVATED"],
+            towers=self._towers,
+            resourceManager=self._resourceManager,
+            eventManager=self._eventManager,
+            clock=self._clock,
+            settings=self._settings,
+            baseLabel=baseLabel,
+            helicopter=Helicopter(
+                velocity=self._settings.getHelicopterSpeed(),
+                cost=self._settings.getHelicopterCost(),
+                remainingUses=self._settings.getHn(),
+            ),
+        )
         self._editMode = "finished"
         self._phase = "deploy"
         self._errorMessage = ""
@@ -526,3 +567,55 @@ class GameController:
 
         self._errorMessage = ""
         return True
+
+    # Send the soldiers at inventoryIndexes to towerLabel with transport ("feet", "motorcycle"
+    # or "helicopter"). Return True, or False with errorMessage and nothing changed.
+    def orderTransport(self, inventoryIndexes, towerLabel, transport):
+        if self._phase != "deploy" or self._deploymentManager is None:
+            self._errorMessage = "Los traslados solo se pueden ordenar durante el despliegue."
+            return False
+
+        result = self._deploymentManager.orderTransport(inventoryIndexes, towerLabel, transport)
+        self._errorMessage = self._deploymentManager.getErrorMessage()
+        return result
+
+    # Begin the match only after every purchased soldier has reached a tower.
+    def startMatch(self):
+        if self._phase != "deploy":
+            self._errorMessage = "La partida solo se puede iniciar durante el despliegue."
+            return False
+
+        if self._resourceManager.getInventory():
+            self._errorMessage = "Todavía hay soldados en el inventario: envíalos a una torre."
+            return False
+
+        if self._deploymentManager.hasSoldiersTravelling():
+            self._errorMessage = "Espera a que todos los soldados lleguen a sus torres."
+            return False
+
+        soldiersInTowers = 0
+        for tower in self._towers:
+            soldiersInTowers += len(tower.getSoldiers())
+        if soldiersInTowers == 0:
+            self._errorMessage = "Despliega al menos un soldado antes de iniciar."
+            return False
+
+        self._phase = "playing"
+        self._matchStartTime = self._clock.getCurrentTime()
+        self._errorMessage = ""
+        return True
+
+    # A tower is full when occupants and reserved places reach its capacity.
+    def isTowerFull(self, towerLabel):
+        for tower in self._towers:
+            if tower.getVertexLabel() == towerLabel:
+                occupied = len(tower.getSoldiers()) + tower.getReservationQueue().size()
+                return occupied >= tower.getCapacity()
+        return False
+
+    def getTravellers(self):
+        if self._deploymentManager is None:
+            return []
+
+        renderTime = self._clock.getCurrentTime() + self._clock.getAccumulator()
+        return self._deploymentManager.getTravellers(renderTime)
