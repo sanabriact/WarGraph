@@ -7,9 +7,6 @@ from ui.game import Game
 from dotenv import dotenv_values
 from groq import AsyncGroq
 
-# Manager for events
-eventManager = EventManager()
-
 # Initialize dimensions of Pygame
 width = 1280
 height = 720
@@ -29,7 +26,7 @@ ai_orchestrator = AIOrchestrator(client, model)
 
 # Initialize orchestrator
 clock = Clock(0.1)
-eventManager = EventManager()
+eventManager = EventManager()   # simulation events of the whole game
 resourceManager = None
 graph = None
 towers = []

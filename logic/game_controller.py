@@ -27,9 +27,9 @@ class GameController:
         self._resourceManager = resourceManager
         self._graph = graph
         self._towers = towers
-        self._convoy = convoy
-        self._convoyRequest = None
-        self._convoyCounts = None
+        self._convoy = convoy                    # enemy convoy of the match, None until it is ready
+        self._convoyRequest = None               # asyncio task that prepares the convoy while "loading"
+        self._convoyCounts = None                # {"tanks", "trucks", "robots"} of the current convoy
         self._aiOrchestrator = aiOrchestrator    # "Generar con IA" flow (logic.ai_orchestrator.AIOrchestrator)
         self._scenario = None                    # dictionary of the last valid scenario (AI or JSON)
         self._editMode = "select"
@@ -103,11 +103,20 @@ class GameController:
     def getConvoy(self):
         return self._convoy
 
+    def setConvoy(self, convoy):
+        self._convoy = convoy
+
+    def getConvoyRequest(self):
+        return self._convoyRequest
+
+    def setConvoyRequest(self, convoyRequest):
+        self._convoyRequest = convoyRequest
+
     def getConvoyCounts(self):
         return self._convoyCounts
 
-    def setConvoy(self, convoy):
-        self._convoy = convoy
+    def setConvoyCounts(self, convoyCounts):
+        self._convoyCounts = convoyCounts
 
     def getAiOrchestrator(self):
         return self._aiOrchestrator
@@ -146,8 +155,10 @@ class GameController:
 
     # Turn real time into fixed logical ticks and process the due simulation events.
     def update(self, realDelta):
+        # The convoy is prepared in the background while the "loading" screen is shown
         if self._convoyRequest is not None and self._convoyRequest.done():
             self._receiveConvoy()
+
         if self._clock.getStopped():
             return
         accumulator = self._clock.getAccumulator() + realDelta * self._clock.getScale()
@@ -619,64 +630,81 @@ class GameController:
             self._errorMessage = "Despliega al menos un soldado antes de iniciar."
             return False
 
-        counts = None
-        if self._scenario is not None:
-            counts = self._scenario.get("convoy")
+        entry = None
         for vertex in self._graph["MAZE"].getVertexes().values():
             if vertex.getType() == "IN":
                 entry = vertex
-                break
-        else:
+        if entry is None:
             self._errorMessage = "Falta la entrada del laberinto para colocar el convoy."
             return False
 
-        self._convoyRequest = asyncio.create_task(self._prepareConvoy(counts, soldiersInTowers, entry))
+        # Convoy of the JSON file, or None so that Groq chooses it
+        counts = None
+        if self._scenario is not None:
+            counts = self._scenario.get("convoy")
 
+        # The match time starts in _receiveConvoy, when the convoy is ready
+        self._convoyRequest = asyncio.create_task(self._prepareConvoy(counts, soldiersInTowers, entry))
         self._phase = "loading"
-        self._matchStartTime = self._clock.getCurrentTime()
         self._errorMessage = ""
         return True
 
+    # Background task of startMatch: ask Groq for the counts when the scenario has none and
+    # build the machines. Return (counts, Convoy), or None with the error in the AIOrchestrator.
     async def _prepareConvoy(self, counts, deployedSoldiers, entry):
         if counts is None:
-            counts = await self._aiOrchestrator.generateConvoy(deployedSoldiers)
+            if not await self._aiOrchestrator.generateConvoy(deployedSoldiers):
+                return None
+            # generateConvoy already validated the answer with Persistence
+            counts = Persistence.parseScenario(self._aiOrchestrator.getResponse())["convoy"]
 
+        # Ids follow the order tanks, trucks, robots: attack ties are broken by id
         machines = []
-        for kind, machineType in (("tanks", Tank), ("trucks", Truck), ("robots", RobotSoldier)):
+        for kind, machineClass in (("tanks", Tank), ("trucks", Truck), ("robots", RobotSoldier)):
             for _ in range(counts[kind]):
-                machines.append(machineType(len(machines) + 1))
-                # Large imported formations also share the event loop with the loading screen.
-                if len(machines) % 256 == 0:
-                    await asyncio.sleep(0)
+                machines.append(machineClass(len(machines) + 1))
+
         return counts, Convoy(machines, entry)
 
+    # Cancel the convoy request and close the Groq client when the window closes.
     async def close(self):
         request = self._convoyRequest
         if request is not None:
             request.cancel()
             await asyncio.gather(request, return_exceptions=True)
             self._convoyRequest = None
+
         await self._aiOrchestrator.close()
 
+    # Called by update when the convoy task ends: start the match, or go back to "deploy".
     def _receiveConvoy(self):
         request = self._convoyRequest
         self._convoyRequest = None
+
+        # None: Groq failed (its message is in the AIOrchestrator). Exception: unexpected error
         try:
-            counts, convoy = request.result()
-        except Exception as error:
-            self._phase = "deploy"
-            self._matchStartTime = None
+            result = request.result()
+            message = ""
+            if result is None:
+                message = self._aiOrchestrator.getErrorMessage()
+        except Exception:
+            result = None
             message = "No se pudo preparar el convoy."
-            if isinstance(error, ValueError):
-                message = str(error)
+
+        if result is None:
+            self._phase = "deploy"
             self._errorMessage = message + " Pulsa Iniciar partida para reintentar."
             return
 
+        counts, convoy = result
         self._convoy = convoy
         self._convoyCounts = counts
-        self._phase = "playing"
         if self._scenario is not None:
             self._scenario["convoy"] = counts
+
+        # The 300 s limit counts from here, not from the click: the wait for Groq is not match time
+        self._phase = "playing"
+        self._matchStartTime = self._clock.getCurrentTime()
 
     # A tower is full when occupants and reserved places reach its capacity.
     def isTowerFull(self, towerLabel):

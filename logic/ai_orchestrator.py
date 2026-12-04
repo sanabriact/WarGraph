@@ -1,4 +1,3 @@
-import json
 import random
 from logic.persistence import Persistence
 
@@ -8,9 +7,9 @@ class AIOrchestrator:
         self._client = client            # chat client already built with Groq
         self._model = model              # model name, read from the .env file 
         self._schemaPath = "data/scenario_schema.txt"
-        self._schema = None              
-        self._response = None            
-        self._errorMessage = ""          
+        self._schema = None              # text of the schema, read the first time it is needed
+        self._response = None            # text of the last valid answer (scenario or convoy)
+        self._errorMessage = ""          # why the last request failed, "" if it did not
         
     # Getters and setters
     def getClient(self):
@@ -125,6 +124,8 @@ class AIOrchestrator:
             "3. Vertex \"type\" is a single string, never a list.\n"
             "   - MAZE: exactly one \"IN\" (the entry of the maze), exactly one \"OUT\" (the exit of "
             "the maze) and every other vertex is \"NORMAL\".\n"
+            "   - MAZE: at least 6 vertexes, and the graph must be connected: from any vertex every "
+            "other MAZE vertex can be reached through MAZE edges, with no isolated vertex or group.\n"
             "   - ELEVATED, only if required: exactly one \"BASE\" and every other vertex is \"NORMAL\". "
             "Do not use \"TOWER\" or \"CANDIDATE\". "
             "Every ELEVATED vertex has \"height\" (number >= 0) and \"watch_radius\" (number > 0), in metres.\n"
@@ -140,40 +141,38 @@ class AIOrchestrator:
             "6. Answer only with the JSON object: no comments, no \"...\", no markdown and no extra text."
         )
 
+    # Build the prompt that asks for the convoy, given how many soldiers defend the towers.
     def buildConvoyPrompt(self, deployedSoldiers):
         return (
             "Choose a varied convoy for a WarGraph match with "
             + str(deployedSoldiers) + " defenders already in towers. "
-            'Return only a JSON object of the form {"convoy":{"tanks":2,"trucks":1,"robots":3}}. '
+            "Return only a JSON object of the form {\"convoy\":{\"tanks\":2,\"trucks\":1,\"robots\":3}}. "
             "Choose your own counts. Each must be a non-negative integer. "
             "Use 1 to 256 machines in total and keep the formation appropriate for the defenders."
         )
 
+    # Ask the model for the convoy composition at match start.
+    # Return True and keep the answer text in response, or False with errorMessage.
     async def generateConvoy(self, deployedSoldiers):
+        self._response = None
+        self._errorMessage = ""
+
         prompt = self.buildConvoyPrompt(deployedSoldiers)
-        
+
+        # Same time limit as the scenario call, so the loading screen cannot wait forever
         try:
-            content = await self.callModel(prompt, timeout=None)
+            content = await self.callModel(prompt, timeout=self._client.timeout)
         except Exception:
-            raise ValueError("No se pudo obtener el convoy de Groq.") from None
+            self._errorMessage = "No se pudo obtener el convoy de Groq."
+            return False
 
-        try:
-            data = json.loads(content)
-            if not isinstance(data, dict) or data.keys() != {"convoy"}:
-                raise ValueError
-        except (TypeError, ValueError, RecursionError):
-            raise ValueError("Groq devolvió una composición de convoy inválida.") from None
-
-        counts = data["convoy"]
-        errorMessage = Persistence.validateConvoy(counts)
-        
+        errorMessage = Persistence.validateConvoyContent(content)
         if errorMessage:
-            raise ValueError(errorMessage)
-        
-        if sum(counts.values()) > 256:
-            raise ValueError("Groq devolvió más de 256 máquinas en una formación generada.")
-        
-        return counts
+            self._errorMessage = errorMessage
+            return False
+
+        self._response = content
+        return True
 
     # Call the model with the AI role.
     async def callModel(self, prompt, timeout):
@@ -185,9 +184,11 @@ class AIOrchestrator:
         )
         return completion.choices[0].message.content
 
+    # Close the HTTP connections of the client when the game window closes.
     async def close(self):
         await self._client.close()
 
+    # System and user messages of a model call.
     def _messages(self, prompt):
         return [
             {

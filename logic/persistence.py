@@ -36,20 +36,45 @@ class Persistence:
             errorMessage = validator(data)
             if errorMessage:
                 return errorMessage
+        # The convoy is optional: when it is missing, Groq chooses it at match start
         if "convoy" in data:
             return Persistence.validateConvoy(data["convoy"])
         return ""
 
+    # Return "" if counts is a valid convoy composition, otherwise the error message.
+    # The same rules apply to a JSON file and to the answer of Groq.
     @staticmethod
     def validateConvoy(counts):
+        maxMachines = 256
+
         if not isinstance(counts, dict) or counts.keys() != {"tanks", "trucks", "robots"}:
-            return 'El convoy debe incluir las cantidades "tanks", "trucks" y "robots".'
+            return "El convoy debe incluir las cantidades \"tanks\", \"trucks\" y \"robots\"."
+
+        totalMachines = 0
         for count in counts.values():
+            # type() and not isinstance(): True and False are also int in Python
             if type(count) is not int or count < 0:
                 return "Las cantidades del convoy deben ser enteros mayores o iguales a cero."
-        if not any(counts.values()):
+            totalMachines += count
+
+        if totalMachines == 0:
             return "El convoy debe tener al menos una máquina."
+        if totalMachines > maxMachines:
+            return "El convoy puede tener como máximo " + str(maxMachines) + " máquinas."
         return ""
+
+    # Return "" if content (answer of Groq) is a JSON object with only "convoy", otherwise the error message.
+    @staticmethod
+    def validateConvoyContent(content):
+        try:
+            data = json.loads(content)
+        except (TypeError, ValueError, RecursionError):
+            return "Groq devolvió una composición de convoy inválida."
+
+        if not isinstance(data, dict) or data.keys() != {"convoy"}:
+            return "Groq devolvió una composición de convoy inválida."
+
+        return Persistence.validateConvoy(data["convoy"])
 
     # Return "" if the values typed on the settings screen are valid, otherwise the error message.
     # values: dictionary "params" key -> number, or None when the field is not a number.
