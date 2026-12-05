@@ -1,6 +1,5 @@
 import pygame
 
-
 # Draws the side panel of the "game" screen (map editor or shop) and the small planning
 # message over the map. It only reads the state it receives; the buttons are drawn by Game.
 # The soldier and coin images are small pixel-art sprites built here, so no image files are needed.
@@ -93,7 +92,7 @@ class PanelRenderer:
             rows = self._wrapLines(self._smallFont, message, width - 2 * padding)
             box = pygame.Rect(left, mapArea.top + 10, width, 40 + len(rows) * self._smallFont.get_linesize() + padding)
             self._drawCard(screen, box, (226, 84, 62))
-            pygame.draw.circle(screen, (226, 84, 62), (box.left + padding + 9, box.top + padding + 10), 9)
+            screen.circle((226, 84, 62), (box.left + padding + 9, box.top + padding + 10), 9)
             screen.blit(self._smallFont.render("!", True, (255, 255, 255)), (box.left + padding + 7, box.top + padding + 3))
             title = self._textFont.render("Sin torres elegidas", True, (255, 152, 143))
             screen.blit(title, (box.left + padding + 26, box.top + padding + 1))
@@ -123,12 +122,12 @@ class PanelRenderer:
         x = box.left + padding
         for shape, color, description in legend:
             if shape == "line":
-                pygame.draw.line(screen, color, (x, y + 8), (x + 18, y + 8), 4)
+                screen.line(color, (x, y + 8), (x + 18, y + 8), 4)
             elif shape == "circle":
-                pygame.draw.circle(screen, color, (x + 9, y + 8), 7, width=1)
+                screen.circle(color, (x + 9, y + 8), 7, width=1)
             else:
-                pygame.draw.circle(screen, (44, 37, 40), (x + 9, y + 8), 4)
-                pygame.draw.circle(screen, color, (x + 9, y + 8), 2)
+                screen.circle((44, 37, 40), (x + 9, y + 8), 4)
+                screen.circle(color, (x + 9, y + 8), 2)
             surface = self._smallFont.render(description, True, (190, 186, 178))
             screen.blit(surface, (x + 24, y + 1))
             x += 24 + surface.get_width() + 18
@@ -142,7 +141,7 @@ class PanelRenderer:
         background = pygame.Surface(box.size, pygame.SRCALPHA)
         pygame.draw.rect(background, (24, 22, 34, 232), background.get_rect(), border_radius=10)
         screen.blit(background, box)
-        pygame.draw.rect(screen, accent, box, width=1, border_radius=10)
+        screen.rect(accent, box, width=1, border_radius=10)
 
     def inventorySlotRect(self, panel, inventoryTop, index):
         column = index % 6
@@ -150,6 +149,29 @@ class PanelRenderer:
         x = panel.left + 16 + column * 41
         y = inventoryTop + 26 + row * 32
         return pygame.Rect(x, y, 36, 30)
+
+    def drawMessageBox(self, screen, message, top):
+        bounds = screen.get_rect()
+        padding = 16
+        maxWidth = min(600, bounds.width - 4 * padding)
+        rows = []
+        for paragraph in message.splitlines():
+            rows.extend(self._wrapLines(self._textFont, paragraph, maxWidth))
+        if not rows:
+            return
+
+        textWidth = 0
+        for row in rows:
+            textWidth = max(textWidth, self._textFont.size(row)[0])
+        lineHeight = self._textFont.get_linesize()
+        box = pygame.Rect(0, top, textWidth + 2 * padding, len(rows) * lineHeight + 2 * padding)
+        box.centerx = bounds.centerx
+        self._drawCard(screen, box, (222, 190, 125))
+        y = box.top + padding
+        for row in rows:
+            surface = self._textFont.render(row, True, (248, 237, 208))
+            screen.blit(surface, surface.get_rect(midtop=(box.centerx, y)))
+            y += lineHeight
 
     # Compact shop of the "deploy" phase: budget, one card per soldier kind, the inventory and
     # the helicopter status. shopRows: kind -> top of its card; Game puts the "Comprar" button
@@ -174,7 +196,7 @@ class PanelRenderer:
         costs = resourceManager.getCosts()
         for kind, top in shopRows.items():
             card = pygame.Rect(x, top, cardWidth, 46)
-            pygame.draw.rect(screen, (42, 39, 58), card, border_radius=8)
+            screen.rect((42, 39, 58), card, border_radius=8)
             screen.blit(self._smallIcons[kind], (card.left + 6, card.top + 9))
             screen.blit(self._smallFont.render(self._kindNames[kind], True, (248, 237, 208)), (card.left + 38, card.top + 7))
 
@@ -198,10 +220,10 @@ class PanelRenderer:
                 soldier = inventory[index]
                 slotRect = self.inventorySlotRect(panel, inventoryTop, index)
                 if index in selectedSoldiers:
-                    pygame.draw.rect(screen, (71, 68, 95), slotRect, border_radius=4)
-                    pygame.draw.rect(screen, (246, 198, 98), slotRect, width=2, border_radius=4)
+                    screen.rect((71, 68, 95), slotRect, border_radius=4)
+                    screen.rect((246, 198, 98), slotRect, width=2, border_radius=4)
                 else:
-                    pygame.draw.rect(screen, (55, 51, 66), slotRect, width=1, border_radius=4)
+                    screen.rect((55, 51, 66), slotRect, width=1, border_radius=4)
                 screen.blit(self._smallIcons[soldier.getKind()], (slotRect.left + 6, slotRect.top + 1))
                 column += 1
                 if column == 6:
@@ -258,7 +280,7 @@ class PanelRenderer:
             soldiers = tower.getSoldiers()
             cardHeight = 38 + len(soldiers) * 22
             card = pygame.Rect(x, y, panel.width - 32, cardHeight)
-            pygame.draw.rect(screen, (42, 39, 58), card, border_radius=8)
+            screen.rect((42, 39, 58), card, border_radius=8)
             label = tower.getVertexLabel()
             title = label + "  ·  z = " + format(tower.getHeight(), "g") + " m"
             screen.blit(self._smallFont.render(title, True, (248, 237, 208)), (card.left + 8, card.top + 4))
@@ -284,8 +306,8 @@ class PanelRenderer:
     # Card of the enemy convoy: one column per machine kind with its sprite and live count, and the
     # bar of the total resistance. Return the y under the card.
     def _drawConvoyCard(self, screen, card, formation):
-        pygame.draw.rect(screen, (52, 34, 36), card, border_radius=8)
-        pygame.draw.rect(screen, (236, 64, 52), card, width=1, border_radius=8)
+        screen.rect((52, 34, 36), card, border_radius=8)
+        screen.rect((236, 64, 52), card, width=1, border_radius=8)
         screen.blit(self._smallFont.render("Convoy enemigo", True, (255, 196, 186)), (card.left + 8, card.top + 5))
 
         # Columns: sprites aligned at the bottom, count under each one
@@ -319,10 +341,10 @@ class PanelRenderer:
             color = (226, 72, 60)
         elif fraction <= 0.5:
             color = (240, 190, 70)
-        pygame.draw.rect(screen, (30, 22, 24), bar, border_radius=4)
+        screen.rect((30, 22, 24), bar, border_radius=4)
         filled = pygame.Rect(bar.left, bar.top, round(bar.width * fraction), bar.height)
         if filled.width > 0:
-            pygame.draw.rect(screen, color, filled, border_radius=4)
+            screen.rect(color, filled, border_radius=4)
 
         return card.bottom
 

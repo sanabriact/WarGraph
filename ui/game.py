@@ -1,31 +1,38 @@
 import asyncio
+import os
 import pygame
 from functools import partial
 from ui.render.button import Button
+from ui.render.pixel_traductor import PixelTraductor
 from ui.render.map_renderer import MapRenderer
 from ui.render.number_input import NumberInput
 from ui.render.panel_renderer import PanelRenderer
 from ui.file_selector import FileSelector
 
-# Class that generates all visual elements. All of Pygame lives here.
+# Class that generates all visual elements.
 class Game:
     def __init__(self, dimensions, fps, orchestrator):
+        os.environ.setdefault("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2")
         pygame.init()
-        self._dimensions = dimensions        # [width, height] of the window
+        self._designSize = tuple(dimensions)
         self._fps = fps                                      
-        self._screen = pygame.display.set_mode(dimensions, pygame.RESIZABLE | pygame.SCALED)
+        self._screen = pygame.display.set_mode(dimensions, pygame.RESIZABLE)
+        self._pixelTraductor = PixelTraductor(self._screen, dimensions)
+        self._dimensions = self._pixelTraductor.get_rect().size
         self._frameClock = pygame.time.Clock()   # real-time clock, limits the FPS
         self._running = False
         self._currentScreen = "start"        # First window
+        self._loadingMessage = ""
+        self._loadingErrorScreen = "game"
         self._orchestrator = orchestrator
-        self._font = pygame.font.SysFont(None, 36)
-        self._titleFont = pygame.font.SysFont(None, 72)
-        self._messageFont = pygame.font.SysFont(None, 28)   # error messages under the buttons
+        self._font = self._pixelTraductor.font(36)
+        self._titleFont = self._pixelTraductor.font(72)
+        self._messageFont = self._pixelTraductor.font(28)
         self._settingsInputs = self._createSettingsInputs()   # Fields of the "settings" screen
 
-        mapArea = pygame.Rect(0, 0, dimensions[0] - 280, dimensions[1])   # the side panel is 280 px wide
-        self._mapRenderer = MapRenderer({}, mapArea.size, mapArea)
-        self._smallFont = pygame.font.SysFont(None, 22)      # planning message, prices and shop buttons
+        mapArea = pygame.Rect(0, 0, self._dimensions[0] - 280, self._dimensions[1])
+        self._mapRenderer = MapRenderer({"font": self._pixelTraductor.font(20)}, mapArea.size, mapArea)
+        self._smallFont = self._pixelTraductor.font(22)
         self._panelRenderer = PanelRenderer(self._font, self._messageFont, self._smallFont)   # side panel and planning message
         # Top of each card of the shop (panel of the "deploy" phase); its "Comprar" button goes on the right
         self._shopRows = {"infantry": 110, "sniper": 162, "artillery": 214}
@@ -74,6 +81,27 @@ class Game:
 
     def setScreen(self, screen):
         self._screen = screen
+        self._pixelTraductor = PixelTraductor(screen, self._designSize)
+        self._layoutWindow()
+
+    def _layoutWindow(self):
+        self._dimensions = self._pixelTraductor.get_rect().size
+        self._mapRenderer.setMapArea((0, 0, self._dimensions[0] - 280, self._dimensions[1]))
+        self._mapRenderer.getParts()["font"] = self._pixelTraductor.font(20)
+        self._font = self._pixelTraductor.font(36)
+        self._titleFont = self._pixelTraductor.font(72)
+        self._messageFont = self._pixelTraductor.font(28)
+        self._smallFont = self._pixelTraductor.font(22)
+        self._panelRenderer.setTitleFont(self._font)
+        self._panelRenderer.setTextFont(self._messageFont)
+        self._panelRenderer.setSmallFont(self._smallFont)
+        self._buttons = self._createButtons()
+
+        # Move the existing inputs so typed values and keyboard focus survive a resize.
+        for field, layout in zip(self._settingsInputs, self._createSettingsInputs()):
+            field.setRect(layout.getRect())
+        dialog = self._edgeDialogRect()
+        self._edgeInputs[0].setRect((dialog.centerx, dialog.y + 75, 150, 40))
 
     def getFrameClock(self):
         return self._frameClock
@@ -281,10 +309,13 @@ class Game:
             while self._running:
                 realDelta = self._frameClock.tick(
                     self._fps) / 1000.0   # Seconds since last frame
-                await self._handleInput()
+                self._handleInput()
                 self._orchestrator.update(realDelta)
-                if self._currentScreen == "loading" and self._orchestrator.getPhase() != "loading":
-                    self._currentScreen = "game"
+                if self._currentScreen == "loading" and not self._orchestrator.isLoading():
+                    if self._orchestrator.getErrorMessage():
+                        self._currentScreen = self._loadingErrorScreen
+                    else:
+                        self._currentScreen = "game"
                 # The match ended during this update: show its result
                 if self._currentScreen == "game" and self._orchestrator.getPhase() == "finished":
                     self._currentScreen = "result"
@@ -294,14 +325,19 @@ class Game:
             pygame.quit()
             await self._orchestrator.close()
 
-    async def _handleInput(self):
+    def _handleInput(self):
         # Read pygame user events. 
-        for inputEvent in pygame.event.get():
+        events = pygame.event.get()
+        if self._pixelTraductor.resize():
+            self._layoutWindow()
+        for inputEvent in events:
             if inputEvent.type == pygame.QUIT:
                 self._running = False
                 break
 
             processButtons = True
+            if inputEvent.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP, pygame.MOUSEMOTION):
+                inputEvent.pos = self._pixelTraductor.toLayout(inputEvent.pos)
             # The fields of the settings screen read clicks and typed keys
             if self._currentScreen == "settings":
                 for numberInput in self._settingsInputs:
@@ -317,7 +353,7 @@ class Game:
             if processButtons:
                 for button in self._visibleButtons(self._currentScreen):
                     if button.wasClicked(inputEvent):
-                        await self._onButtonClicked(button.id)
+                        self._onButtonClicked(button.id)
                         break
 
     # Buttons of screenName that can be seen and clicked now. On the "game" screen it depends
@@ -387,7 +423,7 @@ class Game:
                     self._orchestrator.addMapVertex(coordinates)
 
         elif event.type == pygame.KEYDOWN and mode == "MAZE" and event.key in (pygame.K_i, pygame.K_o):
-            label = renderer.findVertex(graph, pygame.mouse.get_pos(), scale)
+            label = renderer.findVertex(graph, self._pixelTraductor.toLayout(pygame.mouse.get_pos()), scale)
             role = "IN"
 
             if event.key == pygame.K_o:
@@ -443,7 +479,7 @@ class Game:
         self._orchestrator.setErrorMessage("")
         self._currentScreen = "edge"
 
-    async def _onButtonClicked(self, buttonId):
+    def _onButtonClicked(self, buttonId):
         # Decide what to do with a click depending on the current screen.
         if self._currentScreen == "start":
             if buttonId == "newGame":
@@ -451,8 +487,8 @@ class Game:
                 
         elif self._currentScreen == "newGame":
             if buttonId == "generateWithAI":
-                isValid = await self._orchestrator.createWithAI()
-                self._showScenarioResult(isValid)
+                self._orchestrator.startScenarioGeneration()
+                self._showLoading("Generando escenario con IA", errorScreen="newGame")
             elif buttonId == "loadFromJson":
                 # 1. File selection: the explorer opens and the user picks the JSON file
                 path = self._fileSelector.selectFile()
@@ -506,7 +542,7 @@ class Game:
                     self._selectedTower = None
             elif buttonId == "startMatch":
                 if self._orchestrator.startMatch():
-                    self._currentScreen = "loading"
+                    self._showLoading("Cargando convoy")
                     self._selectedSoldiers = []
                     self._selectedTower = None
 
@@ -547,8 +583,13 @@ class Game:
         if isValid:
             self._currentScreen = "game"
 
+    def _showLoading(self, message, errorScreen="game"):
+        self._loadingMessage = message
+        self._loadingErrorScreen = errorScreen
+        self._currentScreen = "loading"
+
     def _draw(self):
-        self._screen.fill((30, 30, 30))
+        self._pixelTraductor.fill((30, 30, 30))
 
         if self._currentScreen == "start":
             self._drawTitle("WarGraph")
@@ -560,7 +601,7 @@ class Game:
             self._drawTitle("Nueva Partida")
             errorMessage = self._orchestrator.getErrorMessage()
             if errorMessage:
-                self._drawErrorMessage(errorMessage)
+                self._panelRenderer.drawMessageBox(self._pixelTraductor, errorMessage, top=500)
         elif self._currentScreen == "settings":
             self._drawTitle("Configuración")
             for numberInput in self._settingsInputs:
@@ -583,26 +624,26 @@ class Game:
         pygame.display.flip()
 
     def _drawLoading(self):
-        self._screen.fill((30, 28, 42))
-        centerX, centerY = self._screen.get_rect().center
-        title = self._font.render("Cargando convoy", True, (248, 237, 208))
-        self._screen.blit(title, title.get_rect(center=(centerX, centerY - 24)))
+        self._pixelTraductor.fill((30, 28, 42))
+        centerX, centerY = self._pixelTraductor.get_rect().center
+        title = self._font.render(self._loadingMessage, True, (248, 237, 208))
+        self._pixelTraductor.blit(title, title.get_rect(center=(centerX, centerY - 24)))
 
         activeDot = (pygame.time.get_ticks() // 180) % 3
         for index in range(3):
             color = (111, 104, 98)
             if index == activeDot:
                 color = (246, 198, 98)
-            pygame.draw.circle(self._screen, color, (centerX + (index - 1) * 22, centerY + 18), 6)
+            self._pixelTraductor.circle(color, (centerX + (index - 1) * 22, centerY + 18), 6)
 
     # Result of the match. For now the only result is "defeat": a live machine reached the exit.
     def _drawResult(self):
-        self._screen.fill((38, 18, 20))
+        self._pixelTraductor.fill((38, 18, 20))
         centerX = self._dimensions[0] // 2
 
         if self._orchestrator.getMatchResult() == "defeat":
             title = self._titleFont.render("DERROTA", True, (235, 82, 72))
-            self._screen.blit(title, title.get_rect(center=(centerX, 200)))
+            self._pixelTraductor.blit(title, title.get_rect(center=(centerX, 200)))
 
             convoyManager = self._orchestrator.getConvoyManager()
             reason = "Una máquina del convoy llegó a la salida " + convoyManager.getExitLabel() + "."
@@ -624,42 +665,42 @@ class Game:
             ]
             for index in range(len(lines)):
                 text = self._messageFont.render(lines[index], True, (240, 220, 210))
-                self._screen.blit(text, text.get_rect(center=(centerX, 280 + index * 40)))
+                self._pixelTraductor.blit(text, text.get_rect(center=(centerX, 280 + index * 40)))
 
     def _drawEdgeDialog(self):
         dialog = self._edgeDialogRect()
-        pygame.draw.rect(self._screen, (38, 36, 48), dialog, border_radius=8)
-        pygame.draw.rect(self._screen, (222, 190, 125), dialog, width=2, border_radius=8)
+        self._pixelTraductor.rect((38, 36, 48), dialog, border_radius=8)
+        self._pixelTraductor.rect((222, 190, 125), dialog, width=2, border_radius=8)
 
         origin, destination = self._edgeEndpoints
         title = self._font.render(f"Puente {origin} – {destination}", True, (248, 237, 208))
-        oldClip = self._screen.get_clip()
-        self._screen.set_clip(dialog.inflate(-16, -8))
-        self._screen.blit(title, title.get_rect(center=(dialog.centerx, dialog.y + 36)))
+        oldClip = self._pixelTraductor.get_clip()
+        self._pixelTraductor.set_clip(dialog.inflate(-16, -8))
+        self._pixelTraductor.blit(title, title.get_rect(center=(dialog.centerx, dialog.y + 36)))
         self._drawNumberInput(self._edgeInputs[0])
 
         error = self._orchestrator.getErrorMessage()
         if error:
             message = self._messageFont.render(error, True, (255, 152, 143))
-            self._screen.blit(message, message.get_rect(center=(dialog.centerx, dialog.y + 141)))
-        self._screen.set_clip(oldClip)
+            self._pixelTraductor.blit(message, message.get_rect(center=(dialog.centerx, dialog.y + 141)))
+        self._pixelTraductor.set_clip(oldClip)
 
     def _drawMap(self):
         renderer = self._mapRenderer
         area = renderer.getMapArea()
         scale = renderer.getScale(self._orchestrator.getScenario())
-        self._screen.set_clip(area)
-        self._orchestrator.renderMap(partial(renderer.drawTerrain, self._screen),
+        self._pixelTraductor.set_clip(area)
+        self._orchestrator.renderMap(partial(renderer.drawTerrain, self._pixelTraductor),
                                      partial(
                                          renderer.drawGraph,
-                                         self._screen,
+                                         self._pixelTraductor,
                                          scale=scale,
                                          selectedTower=self._selectedTower,
                                          towers=self._orchestrator.getTowers(),
                                      ))
         travellers = self._orchestrator.getTravellers()
         self._mapRenderer.drawTravellers(
-            self._screen,
+            self._pixelTraductor,
             travellers,
             scale,
             self._panelRenderer.getSmallIcons(),
@@ -667,9 +708,9 @@ class Game:
         # Convoy moving along its corridor, over the route it chose at the last intersection
         convoyPosition = self._orchestrator.getConvoyPosition()
         if convoyPosition is not None:
-            renderer.drawConvoyRoute(self._screen, self._orchestrator.getConvoyRouteCoordinates(), scale)
+            renderer.drawConvoyRoute(self._pixelTraductor, self._orchestrator.getConvoyRouteCoordinates(), scale)
             renderer.drawConvoy(
-                self._screen,
+                self._pixelTraductor,
                 convoyPosition,
                 scale,
                 formation=self._orchestrator.getConvoyFormation(),
@@ -678,9 +719,9 @@ class Game:
         if self._dragStart is not None and self._dragStart[1] is not None:
             graph = self._orchestrator.getGraph()[self._orchestrator.getEditMode()]
             node = graph.getVertexes()[self._dragStart[1]]
-            pygame.draw.line(self._screen, (254, 218, 105), renderer.toScreen(node.getCoordinates(), scale),
-                             pygame.mouse.get_pos(), 3)
-        self._screen.set_clip(None)
+            self._pixelTraductor.line((254, 218, 105), renderer.toScreen(node.getCoordinates(), scale),
+                             self._pixelTraductor.toLayout(pygame.mouse.get_pos()), 3)
+        self._pixelTraductor.set_clip(None)
 
         # Side panel: the editor while the map is built, the tower planning afterwards.
         # The edge dialog shows its own error, so the panel only shows it on the "game" screen.
@@ -691,10 +732,10 @@ class Game:
 
         # After the editor: the planning result as a small message over the map and the shop on the right
         if self._orchestrator.getPhase() == "edit":
-            self._panelRenderer.drawEditor(self._screen, panel, self._orchestrator.getEditMode(), errorMessage)
+            self._panelRenderer.drawEditor(self._pixelTraductor, panel, self._orchestrator.getEditMode(), errorMessage)
         elif self._orchestrator.getPhase() == "playing" or self._orchestrator.getPhase() == "finished":
             self._panelRenderer.drawMatch(
-                self._screen,
+                self._pixelTraductor,
                 panel,
                 self._orchestrator.getElapsedMatchTime(),
                 self._orchestrator.getTowers(),
@@ -703,9 +744,9 @@ class Game:
                 convoyDecision=self._orchestrator.getConvoyDecision(),
             )
         else:
-            self._panelRenderer.drawPlanning(self._screen, area, self._orchestrator.getTowerPlanner())
+            self._panelRenderer.drawPlanning(self._pixelTraductor, area, self._orchestrator.getTowerPlanner())
             self._panelRenderer.drawShop(
-                self._screen, panel, self._orchestrator.getResourceManager(),
+                self._pixelTraductor, panel, self._orchestrator.getResourceManager(),
                 shopRows=self._shopRows, inventoryTop=self._inventoryTop, errorMessage=errorMessage,
                 selectedSoldiers=self._selectedSoldiers, selectedTower=self._selectedTower,
                 deploymentManager=self._orchestrator.getDeploymentManager(),
@@ -714,24 +755,24 @@ class Game:
 
     def _drawTitle(self, text):
         surface = self._titleFont.render(text, True, (230, 230, 230))
-        self._screen.blit(surface, surface.get_rect(center=(self._dimensions[0] // 2, 150)))
+        self._pixelTraductor.blit(surface, surface.get_rect(center=(self._dimensions[0] // 2, 150)))
 
     # Draw an error message in red under the buttons.
     def _drawErrorMessage(self, text):
         surface = self._messageFont.render(text, True, (230, 90, 90))
-        self._screen.blit(surface, surface.get_rect(center=(self._dimensions[0] // 2, 520)))
+        self._pixelTraductor.blit(surface, surface.get_rect(center=(self._dimensions[0] // 2, 520)))
 
     def _drawButton(self, button):
         # Draw a button, lighter while the mouse is over it.
-        hovered = button.rect.collidepoint(pygame.mouse.get_pos())
+        hovered = button.rect.collidepoint(self._pixelTraductor.toLayout(pygame.mouse.get_pos()))
         
         if hovered:
             color = (90, 110, 90)
         else:
             color = (60, 80, 60)
             
-        pygame.draw.rect(self._screen, color, button.rect, border_radius=8)
-        pygame.draw.rect(self._screen, (200, 200, 200), button.rect, width=2, border_radius=8)
+        self._pixelTraductor.rect(color, button.rect, border_radius=8)
+        self._pixelTraductor.rect((200, 200, 200), button.rect, width=2, border_radius=8)
 
         # The text follows the height of the button: menu buttons (60 px), panel buttons (44 px), shop buttons (30 px)
         font = self._font
@@ -741,24 +782,24 @@ class Game:
             font = self._messageFont
 
         label = font.render(button.name, True, (240, 240, 240))
-        self._screen.blit(label, label.get_rect(center=button.rect.center))
+        self._pixelTraductor.blit(label, label.get_rect(center=button.rect.center))
 
     def _drawNumberInput(self, numberInput):
         # Draw the label on the left and the field on the right, highlighted while it is selected.
         rect = numberInput.getRect()
         label = self._messageFont.render(numberInput.getLabel(), True, (230, 230, 230))
-        self._screen.blit(label, label.get_rect(midright=(rect.left - 20, rect.centery)))
+        self._pixelTraductor.blit(label, label.get_rect(midright=(rect.left - 20, rect.centery)))
 
         if numberInput.getActive():
             borderColor = (150, 200, 150)
         else:
             borderColor = (200, 200, 200)
 
-        pygame.draw.rect(self._screen, (45, 45, 45), rect, border_radius=6)
-        pygame.draw.rect(self._screen, borderColor, rect, width=2, border_radius=6)
+        self._pixelTraductor.rect((45, 45, 45), rect, border_radius=6)
+        self._pixelTraductor.rect(borderColor, rect, width=2, border_radius=6)
 
         text = numberInput.getText()
         if numberInput.getActive():
             text += "|"   # cursor
         surface = self._font.render(text, True, (240, 240, 240))
-        self._screen.blit(surface, surface.get_rect(midleft=(rect.left + 10, rect.centery)))
+        self._pixelTraductor.blit(surface, surface.get_rect(midleft=(rect.left + 10, rect.centery)))

@@ -1,8 +1,6 @@
 import math
 import random
-
 import pygame
-
 
 # A cached pixel-art landscape and two graph layers in logical screen coordinates.
 class MapRenderer:
@@ -56,7 +54,8 @@ class MapRenderer:
         self._parts["tree"] = self._makeTree()
         self._parts["bush"] = self._makeBush()
         self._parts["lake"] = self._makeLake()
-        self._parts["font"] = pygame.font.Font(None, 20)
+        if "font" not in self._parts:
+            self._parts["font"] = pygame.font.Font(None, 20)
         for layer, color in (("MAZE", (71, 49, 38)), ("ELEVATED", (209, 171, 110))):
             stamp = pygame.Surface((10, 10), pygame.SRCALPHA)
             pygame.draw.circle(stamp, color, (5, 5), 5)
@@ -157,7 +156,10 @@ class MapRenderer:
         return nearest
 
     def drawTerrain(self, screen):
-        screen.blit(self._terrain, self._mapArea)
+        width, height = self._terrain.get_size()
+        for y in range(self._mapArea.top, self._mapArea.bottom, height):
+            for x in range(self._mapArea.left, self._mapArea.right, width):
+                screen.blit(self._terrain, (x, y), cache=True)
 
     # highlighted: edges drawn with a stripe on top (watched corridors of the maze, TE of the elevated graph).
     def drawGraph(self, screen, graph, highlighted, scale, selectedTower=None, towers=None):
@@ -191,7 +193,7 @@ class MapRenderer:
                                 angle = 2 * math.pi * dotIndex / dotCount
                                 dotX = round(positions[towerLabel][0] + math.cos(angle) * radius)
                                 dotY = round(positions[towerLabel][1] + math.sin(angle) * radius)
-                                pygame.draw.circle(screen, (98, 194, 161), (dotX, dotY), 2)
+                                screen.circle((98, 194, 161), (dotX, dotY), 2)
 
         drawn = set()
         pending = list(nodes.values())
@@ -225,7 +227,7 @@ class MapRenderer:
                         screen.blit(text, textRect)
                         break
             if selectedTower == label and layer == "ELEVATED":
-                pygame.draw.circle(screen, (246, 198, 98), positions[label], 15, width=3)
+                screen.circle((246, 198, 98), positions[label], 15, width=3)
 
     # Route the convoy chose at its last intersection: from its position to the exit of the maze.
     def drawConvoyRoute(self, screen, routeCoordinates, scale):
@@ -235,7 +237,7 @@ class MapRenderer:
         points = []
         for coordinates in routeCoordinates:
             points.append(self.toScreen(coordinates, scale))
-        pygame.draw.lines(screen, (255, 140, 66), False, points, 5)
+        screen.lines((255, 140, 66), False, points, 5)
 
     # Convoy as a pin over its position: a plate with one sprite per live machine kind (facing the
     # direction of the corridor), the number of machines of each kind and the resistance bar.
@@ -256,8 +258,8 @@ class MapRenderer:
         shadow = pygame.Surface((30, 12), pygame.SRCALPHA)
         pygame.draw.ellipse(shadow, (0, 0, 0, 90), shadow.get_rect())
         screen.blit(shadow, shadow.get_rect(center=(x, y + 2)))
-        pygame.draw.circle(screen, (236, 64, 52), (x, y), 6)
-        pygame.draw.circle(screen, (255, 220, 210), (x, y), 6, width=2)
+        screen.circle((236, 64, 52), (x, y), 6)
+        screen.circle((255, 220, 210), (x, y), 6, width=2)
         if not items:
             return
 
@@ -277,11 +279,11 @@ class MapRenderer:
         plate.midbottom = (x, y - 12)
 
         # Pointer from the plate to the position, then the plate
-        pygame.draw.polygon(screen, (236, 64, 52), [(x - 6, plate.bottom - 1), (x + 6, plate.bottom - 1), (x, y - 6)])
+        screen.polygon((236, 64, 52), [(x - 6, plate.bottom - 1), (x + 6, plate.bottom - 1), (x, y - 6)])
         background = pygame.Surface(plate.size, pygame.SRCALPHA)
         pygame.draw.rect(background, (40, 26, 28, 225), background.get_rect(), border_radius=7)
         screen.blit(background, plate.topleft)
-        pygame.draw.rect(screen, (236, 64, 52), plate, width=2, border_radius=7)
+        screen.rect((236, 64, 52), plate, width=2, border_radius=7)
 
         font = self._parts["font"]
         spriteBottom = plate.top + padding + spritesHeight
@@ -302,8 +304,8 @@ class MapRenderer:
             color = (226, 72, 60)
         elif fraction <= 0.5:
             color = (240, 190, 70)
-        pygame.draw.rect(screen, (20, 14, 16), bar)
-        pygame.draw.rect(screen, color, (bar.left, bar.top, round(bar.width * fraction), bar.height))
+        screen.rect((20, 14, 16), bar)
+        screen.rect(color, (bar.left, bar.top, round(bar.width * fraction), bar.height))
 
     def drawTravellers(self, screen, travellers, scale, icons):
         for index in range(len(travellers)):
@@ -320,7 +322,7 @@ class MapRenderer:
             screen.blit(icon, iconRect)
             if traveller["transport"] == "motorcycle":
                 marker = (coordinates[0] + 10, coordinates[1] - 12)
-                pygame.draw.circle(screen, (246, 198, 98), marker, 8)
+                screen.circle((246, 198, 98), marker, 8)
                 label = self._parts["font"].render("M", True, (44, 37, 40))
                 screen.blit(label, label.get_rect(center=marker))
 
@@ -336,47 +338,47 @@ class MapRenderer:
         color = (132, 214, 227)
         if node.getType() == "TOWER":
             color = (226, 84, 62)
-        pygame.draw.circle(screen, color, pos, radius, width=1)
+        screen.circle(color, pos, radius, width=1)
 
     def _drawEdge(self, screen, start, end, layer, highlighted, available):
         if not available:
-            pygame.draw.line(screen, (76, 78, 82), start, end, width=10)
+            screen.line((76, 78, 82), start, end, width=10)
             steps = max(1, math.ceil(math.dist(start, end) / 5))
             for step in range(0, steps + 1, 3):
                 progress = step / steps
                 x = round(start[0] + (end[0] - start[0]) * progress)
                 y = round(start[1] + (end[1] - start[1]) * progress)
-                pygame.draw.circle(screen, (178, 180, 184), (x, y), 2)
+                screen.circle((178, 180, 184), (x, y), 2)
             return
 
         maze = layer == "MAZE"
         if maze:
-            pygame.draw.line(screen, (49, 39, 31), start, end, width=15)
+            screen.line((49, 39, 31), start, end, width=15)
         else:
-            pygame.draw.line(screen, (90, 68, 48), start, end, width=12)
+            screen.line((90, 68, 48), start, end, width=12)
 
         steps = max(1, math.ceil(math.dist(start, end) / 5))
         for step in range(steps + 1):
             t = step / steps
             x = round(start[0] + (end[0] - start[0]) * t)
             y = round(start[1] + (end[1] - start[1]) * t)
-            screen.blit(self._parts[layer], (x - 5, y - 5))
+            screen.blit(self._parts[layer], (x - 5, y - 5), cache=True)
             if maze and step % 3 == 0:
                 screen.fill((111, 84, 56), (x - 1, y, 3, 2))
             elif not maze and step % 2 == 0:
-                pygame.draw.circle(screen, (145, 108, 69), (x, y), 2)
+                screen.circle((145, 108, 69), (x, y), 2)
 
         # Violet stripe: corridor watched by a tower. Red stripe: edge of the minimum spanning tree TE.
         if highlighted and maze:
-            pygame.draw.line(screen, (176, 102, 255), start, end, width=4)
+            screen.line((176, 102, 255), start, end, width=4)
         elif highlighted:
-            pygame.draw.line(screen, (235, 35, 45), start, end, width=5)
+            screen.line((235, 35, 45), start, end, width=5)
 
         # White dot: midpoint of a corridor, the point that a watch radius must reach
         if maze:
             middle = ((start[0] + end[0]) // 2, (start[1] + end[1]) // 2)
-            pygame.draw.circle(screen, (44, 37, 40), middle, 4)
-            pygame.draw.circle(screen, (245, 240, 225), middle, 2)
+            screen.circle((44, 37, 40), middle, 4)
+            screen.circle((245, 240, 225), middle, 2)
 
     def _drawVertex(self, screen, pos, label, role, layer):
         x, y = pos
@@ -387,11 +389,11 @@ class MapRenderer:
             color = (252, 199, 88)
         elif role == "TOWER":
             color = (226, 84, 62)
-        pygame.draw.circle(screen, (44, 37, 40), pos, 9)
+        screen.circle((44, 37, 40), pos, 9)
         if layer == "MAZE":
-            pygame.draw.circle(screen, color, pos, 6)
+            screen.circle(color, pos, 6)
         else:
-            pygame.draw.rect(screen, color, (x - 6, y - 6, 12, 12))
+            screen.rect(color, (x - 6, y - 6, 12, 12))
             screen.fill((77, 87, 92), (x - 2, y - 2, 4, 6))
         caption = label
         if role != "NORMAL":

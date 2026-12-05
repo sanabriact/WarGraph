@@ -31,6 +31,7 @@ class GameController:
         self._towers = towers
         self._convoy = convoy                    # enemy convoy of the match, None until it is ready
         self._convoyRequest = None               # asyncio task that prepares the convoy while "loading"
+        self._scenarioRequest = None
         self._convoyCounts = None                # {"tanks", "trucks", "robots"} of the current convoy
         self._aiOrchestrator = aiOrchestrator    # "Generar con IA" flow (logic.ai_orchestrator.AIOrchestrator)
         self._scenario = None                    # dictionary of the last valid scenario (AI or JSON)
@@ -181,6 +182,15 @@ class GameController:
 
     # Turn real time into fixed logical ticks and process the due simulation events.
     def update(self, realDelta):
+        if self._scenarioRequest is not None and self._scenarioRequest.done():
+            try:
+                success = self._scenarioRequest.result()
+            except Exception:
+                success = False
+            self._scenarioRequest = None
+            if not success:
+                self._errorMessage = "Error generando con IA. Intente nuevamente."
+
         # The convoy is prepared in the background while the "loading" screen is shown
         if self._convoyRequest is not None and self._convoyRequest.done():
             self._receiveConvoy()
@@ -217,6 +227,17 @@ class GameController:
 
     
     # --------- Commands called by the UI from the "newGame" screen ----------
+    def isLoading(self):
+        return self._scenarioRequest is not None or self._phase == "loading"
+
+    def _scheduleLoading(self, operation):
+        return asyncio.create_task(operation)
+
+    def startScenarioGeneration(self):
+        if not self.isLoading():
+            self._errorMessage = ""
+            self._scenarioRequest = self._scheduleLoading(self.createWithAI())
+
     # Build a new game whose map is generated with AI.
     # Return True if the scenario is valid (kept in scenario); otherwise False with errorMessage.
     async def createWithAI(self):
@@ -691,7 +712,7 @@ class GameController:
             counts = self._scenario.get("convoy")
 
         # The match time starts in _receiveConvoy, when the convoy is ready
-        self._convoyRequest = asyncio.create_task(self._prepareConvoy(counts, soldiersInTowers, entry))
+        self._convoyRequest = self._scheduleLoading(self._prepareConvoy(counts, soldiersInTowers, entry))
         self._phase = "loading"
         self._errorMessage = ""
         return True
@@ -713,14 +734,14 @@ class GameController:
 
         return counts, Convoy(machines, entry)
 
-    # Cancel the convoy request and close the Groq client when the window closes.
+    # Release active requests before closing their shared client.
     async def close(self):
-        request = self._convoyRequest
-        if request is not None:
-            request.cancel()
-            await asyncio.gather(request, return_exceptions=True)
-            self._convoyRequest = None
-
+        for request in (self._scenarioRequest, self._convoyRequest):
+            if request is not None:
+                request.cancel()
+                await asyncio.gather(request, return_exceptions=True)
+        self._scenarioRequest = None
+        self._convoyRequest = None
         await self._aiOrchestrator.close()
 
     # Called by update when the convoy task ends: start the match, or go back to "deploy".
