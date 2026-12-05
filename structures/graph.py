@@ -1,7 +1,4 @@
-import heapq
-
-from structures.queue import Queue
-
+from structures import Queue
 
 # Undirected weighted graph (MAZE or ELEVATED). Vertexes are kept by label and
 # each edge is shared by its two endpoints. Only available edges are used by the algorithms.
@@ -72,8 +69,8 @@ class Graph:
 
         startLabel = next(iter(self._vertexes))
         visited = {startLabel}
-        pending = Queue()
-        pending.enqueue(startLabel)
+        pending = Queue(isPriority=False)
+        pending.queue(startLabel)
 
         while not pending.isEmpty():
             currentLabel = pending.dequeue()
@@ -82,7 +79,7 @@ class Graph:
                     nextLabel = self._getOtherLabel(edge, currentLabel)
                     if nextLabel not in visited:
                         visited.add(nextLabel)
-                        pending.enqueue(nextLabel)
+                        pending.queue(nextLabel)
 
         return len(visited) == len(self._vertexes)
 
@@ -94,7 +91,6 @@ class Graph:
 
         solution = []
         visited = set()
-        order = 0   # tie-breaker so heapq never compares two edges
         if startLabel is not None:
             startLabels = [startLabel]
         else:
@@ -102,14 +98,14 @@ class Graph:
         for currentStartLabel in startLabels:
             if currentStartLabel not in visited:
                 visited.add(currentStartLabel)
-                queue = []
-                order = self._pushFrontier(currentStartLabel, visited, queue, order, weightKey)
-                while queue:
-                    weight, nextLabel, _, _, edge = heapq.heappop(queue)
+                frontier = Queue(isPriority=True)
+                self._pushFrontier(currentStartLabel, visited, frontier, weightKey)
+                while not frontier.isEmpty():
+                    nextLabel, edge = frontier.dequeue()
                     if nextLabel not in visited:
                         visited.add(nextLabel)
                         solution.append(edge)
-                        order = self._pushFrontier(nextLabel, visited, queue, order, weightKey)
+                        self._pushFrontier(nextLabel, visited, frontier, weightKey)
         return solution
 
     # Return (distances, path): distances maps each label to (previous label, distance)
@@ -121,15 +117,18 @@ class Graph:
         if endLabel is not None and endLabel not in self._vertexes:
             raise ValueError("Start and end labels must exist in the graph")
 
-        distances = {label: (None, float("inf")) for label in self._vertexes}
+        distances = {}
+        for label in self._vertexes:
+            distances[label] = (None, float("inf"))
         distances[startLabel] = (None, 0)
-        queue = [(0, 0, startLabel)]
-        order = 1   # tie-breaker for equal distances
+        pending = Queue(isPriority=True)
+        pending.queue(startLabel, priority=0)
         visited = set()
 
-        while queue:
-            currentDistance, _, currentLabel = heapq.heappop(queue)
+        while not pending.isEmpty():
+            currentLabel = pending.dequeue()
             if currentLabel not in visited:
+                currentDistance = distances[currentLabel][1]
                 visited.add(currentLabel)
                 if currentLabel == endLabel:
                     break
@@ -144,8 +143,7 @@ class Graph:
                             candidateDistance = currentDistance + edgeWeight
                             if candidateDistance < distances[nextLabel][1]:
                                 distances[nextLabel] = (currentLabel, candidateDistance)
-                                heapq.heappush(queue, (candidateDistance, order, nextLabel))
-                                order += 1
+                                pending.queue(nextLabel, priority=candidateDistance)
 
         if endLabel is None:
             return distances, []
@@ -164,15 +162,13 @@ class Graph:
     # Push into the queue the available edges from label to vertexes not visited yet.
     # Tie-break between equivalent minimum spanning trees: with equal weight, the edge that
     # adds the lexicographically smaller vertex wins, then the smaller tree endpoint, then insertion order.
-    def _pushFrontier(self, label, visited, queue, order, weightKey):
+    def _pushFrontier(self, label, visited, frontier, weightKey):
         for edge in self._vertexes[label].getEdges():
             if edge.getAvailable():
                 nextLabel = self._getOtherLabel(edge, label)
                 if nextLabel not in visited:
                     weight = self._getEdgeWeight(edge, weightKey)
-                    heapq.heappush(queue, (weight, nextLabel, label, order, edge))
-                    order += 1
-        return order
+                    frontier.queue((nextLabel, edge), priority=(weight, nextLabel, label))
 
     # Endpoint of the edge that is not label (label itself for a self-loop).
     def _getOtherLabel(self, edge, label):

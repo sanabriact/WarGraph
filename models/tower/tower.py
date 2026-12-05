@@ -10,7 +10,7 @@ class Tower:
         self._soldiers = []                  # list of Soldier
         self._range = range                  # watch radius RV of its position
         self._capacity = 3                   # max soldiers, counting the ones on their way
-        self._reservationQueue = Queue()     # soldiers on their way to this tower
+        self._reservationQueue = Queue(isPriority=False)  # soldiers on their way to this tower
 
     def getVertexLabel(self):
         return self._vertexLabel

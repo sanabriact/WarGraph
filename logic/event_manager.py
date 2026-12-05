@@ -3,12 +3,12 @@
 # without opening a window.
 
 from logic.event import Event
-from structures.queue import PriorityQueue
+from structures.queue import Queue
 
 
 class EventManager:
     def __init__(self):
-        self._eventQueue = PriorityQueue()   # pending events, earliest first
+        self._eventQueue = Queue(isPriority=True)
         self._nextSequence = 0               # final tie-breaker, grows on every schedule
 
     def getEventQueue(self):
@@ -27,7 +27,7 @@ class EventManager:
         # Create an event, store it and return it so it can be cancelled later.
         event = Event(time, priority, self._nextSequence, eventType, data)
         self._nextSequence += 1
-        self._eventQueue.push(event)
+        self._eventQueue.queue(event, priority=(time, priority, event.getSequence()))
         return event
 
     def cancel(self, event):
@@ -37,8 +37,8 @@ class EventManager:
     def popDueEvents(self, currentTime):
         # Remove and return, in order, every non-cancelled event with time <= currentTime.
         dueEvents = []
-        while not self._eventQueue.isEmpty() and self._eventQueue.peek().getTime() <= currentTime:
-            event = self._eventQueue.pop()
+        while not self._eventQueue.isEmpty() and self._eventQueue.next().getTime() <= currentTime:
+            event = self._eventQueue.dequeue()
             if not event.getCancelled():
                 dueEvents.append(event)
         return dueEvents

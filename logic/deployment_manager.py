@@ -163,7 +163,7 @@ class DeploymentManager:
         self._removeFromInventory(selectedIndexes)
         reservationQueue = tower.getReservationQueue()
         for soldier in selectedSoldiers:
-            reservationQueue.enqueue(soldier)
+            reservationQueue.queue(soldier)
 
         trip = Trip(
             tripId=self._nextTripId,
@@ -209,7 +209,7 @@ class DeploymentManager:
         for towerLabel, soldiers in stops:
             reservationQueue = self._findTower(towerLabel).getReservationQueue()
             for soldier in soldiers:
-                reservationQueue.enqueue(soldier)
+                reservationQueue.queue(soldier)
 
         trip = Trip(
             tripId=self._nextTripId,
@@ -463,11 +463,10 @@ class DeploymentManager:
             return
 
         reservationQueue = tower.getReservationQueue()
-        remainingReservations = []
-        for soldier in reservationQueue.getItems():
+        for _ in range(reservationQueue.size()):
+            soldier = reservationQueue.dequeue()
             if soldier not in soldiers:
-                remainingReservations.append(soldier)
-        reservationQueue.setItems(remainingReservations)
+                reservationQueue.queue(soldier)
 
         coordinates = self._elevatedGraph.getVertexes()[towerLabel].getCoordinates()
         for soldier in soldiers:
